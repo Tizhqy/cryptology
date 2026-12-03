@@ -14,21 +14,50 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from shared.crypto import (
+    KeyExchangeMeasurementRecorder,
+    KeyExchangeMetrics,
+    RSAKeyExchangeServer,
+    Stopwatch,
+)
 from shared.protocol.framing import ProtocolError, receive_frame, send_frame
+from shared.protocol.handshake import (
+    AES_128_KEY_SIZE_BYTES,
+    KEY_EXCHANGE_RSA_OAEP,
+    MAX_HANDSHAKE_PAYLOAD_SIZE,
+    MODE_INSECURE,
+    MODE_SECURE,
+    MSG_ERROR,
+    MSG_KEY_EXCHANGE,
+    MSG_REGISTER,
+    VALID_MODES,
+    build_key_exchange_complete_header,
+    build_registered_header,
+    build_server_public_key_header,
+    receive_frame_measured,
+    send_frame_measured,
+    validate_handshake_header,
+)
 
 # relay.py does not create the frame format. It reads frames with receive_frame,
 # sends them with send_frame, and raises ProtocolError for invalid messages.
 
 @dataclass
-# A ConnectedClient stores one client's ID and its open TCP connection.
+# A ConnectedClient stores one client's ID, its open TCP connection, and any established session key.
 class ConnectedClient:
     client_id: str              #client-a
     connection: socket.socket   #open tcp connection with client-a
+    session_key: bytes | None = None
     send_lock: threading.Lock = field(default_factory=threading.Lock)
                 # Each client has its own lock; it prevents overlapping sends on that connection.
     def send(self, header: dict[str, Any], payload: bytes = b"") -> None:
         with self.send_lock:
             send_frame(self.connection, header, payload)
+
+    def send_measured(self, header: dict[str, Any], payload: bytes = b"") -> int:
+        with self.send_lock:
+            return send_frame_measured(self.connection, header, payload)
+
 
 class RelayServer:
     # The server is the transfer hub: both clients connect here, not to each other.
@@ -39,17 +68,56 @@ class RelayServer:
         max_file_size_bytes: int,
         chunk_size_bytes: int,
         received_directory: str | Path = "received",
+        *,
+        mode: str = MODE_INSECURE,
+        key_exchange: str = KEY_EXCHANGE_RSA_OAEP,
+        rsa_server: RSAKeyExchangeServer | None = None,
     ) -> None:
+        if mode not in VALID_MODES:
+            raise ValueError(f"Unsupported mode: {mode}")
+        if mode == MODE_SECURE and key_exchange != KEY_EXCHANGE_RSA_OAEP:
+            raise ValueError(f"Unsupported key_exchange for RSA handshake: {key_exchange}")
+
         self.host = host
         self.port = port
         self.max_file_size_bytes = max_file_size_bytes
         self.chunk_size_bytes = chunk_size_bytes
         self.received_directory = Path(received_directory)
+        self.mode = mode
+        self.key_exchange = key_exchange
+
+        self._rsa_server: RSAKeyExchangeServer | None = None
+        self._key_generation_ms: float = 0.0
+        if self.mode == MODE_SECURE:
+            if rsa_server is not None:
+                self._rsa_server = rsa_server
+            else:
+                with Stopwatch() as keygen_timer:
+                    self._rsa_server = RSAKeyExchangeServer()
+                self._key_generation_ms = keygen_timer.elapsed_ms
+
         self._clients: dict[str, ConnectedClient] = {}
-        self._clients_lock = threading.Lock()  # Protects the shared client list between threads.
+        self._session_keys: dict[str, bytes] = {}
+        self._clients_lock = threading.Lock()  # Protects shared client and session key state.
+        self.handshake_recorder = KeyExchangeMeasurementRecorder()
         self._stop = threading.Event()
         self._listener: socket.socket | None = None
         self._accept_thread: threading.Thread | None = None
+
+    def get_session_key(self, client_id: str) -> bytes | None:
+        """Return the active 16-byte AES-128 session key for client_id, if established."""
+        with self._clients_lock:
+            return self._session_keys.get(client_id)
+
+    def get_handshake_metrics(self, client_id: str) -> KeyExchangeMetrics | None:
+        """Return the latest recorded handshake measurement for client_id."""
+        return self.handshake_recorder.latest_for_client(client_id)
+
+    def public_key_pem(self) -> bytes | None:
+        """Return the server's RSA public key in PEM format when running in secure mode."""
+        if self._rsa_server is None:
+            return None
+        return self._rsa_server.export_public_key_pem()
 
     def start(self) -> None:  # Start listening for TCP connections.
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -60,7 +128,7 @@ class RelayServer:
         self.port = self._listener.getsockname()[1]
         self._accept_thread = threading.Thread(target=self._accept_connections, daemon=True)
         self._accept_thread.start()
-        print(f"Server listening on {self.host}:{self.port}", flush=True)
+        print(f"Server listening on {self.host}:{self.port} (mode={self.mode})", flush=True)
 
     def stop(self) -> None:  # Close the listener and connected clients.
         self._stop.set()
@@ -69,6 +137,7 @@ class RelayServer:
         with self._clients_lock:
             clients = list(self._clients.values())
             self._clients.clear()
+            self._session_keys.clear()
         for client in clients:
             client.connection.close()
         if self._accept_thread is not None:
@@ -86,9 +155,73 @@ class RelayServer:
             print(f"Connection from {address[0]}:{address[1]}", flush=True)
             threading.Thread(target=self._handle_connection, args=(connection,), daemon=True).start()
 
+    def _validate_registration_mode(self, client: ConnectedClient, header: dict[str, Any]) -> None:
+        requested_mode = header.get("mode", MODE_INSECURE)
+        if self.mode == MODE_SECURE:
+            if requested_mode != MODE_SECURE:
+                detail = "Server requires secure mode with RSA-OAEP handshake"
+                client.send({"message_type": MSG_ERROR, "detail": detail})
+                raise ProtocolError(detail)
+            requested_ke = header.get("key_exchange", KEY_EXCHANGE_RSA_OAEP)
+            if requested_ke != self.key_exchange:
+                detail = f"Unsupported key_exchange '{requested_ke}'; expected '{self.key_exchange}'"
+                client.send({"message_type": MSG_ERROR, "detail": detail})
+                raise ProtocolError(detail)
+        elif requested_mode != MODE_INSECURE:
+            detail = "Server is running in insecure mode"
+            client.send({"message_type": MSG_ERROR, "detail": detail})
+            raise ProtocolError(detail)
+
+    def _perform_rsa_handshake(self, client: ConnectedClient) -> bytes:
+        assert self._rsa_server is not None
+        public_key_bytes = self._rsa_server.export_public_key_pem()
+
+        with Stopwatch() as exchange_timer:
+            bytes_sent = client.send_measured(
+                build_server_public_key_header(self.key_exchange),
+                public_key_bytes,
+            )
+            ke_result = receive_frame_measured(client.connection, MAX_HANDSHAKE_PAYLOAD_SIZE)
+            if ke_result is None:
+                raise ProtocolError("Connection closed during RSA handshake")
+            ke_header, wrapped_key, bytes_received = ke_result
+
+            try:
+                validate_handshake_header(ke_header, MSG_KEY_EXCHANGE, self.key_exchange)
+                declared_client_id = ke_header.get("client_id")
+                if declared_client_id is not None and declared_client_id != client.client_id:
+                    raise ProtocolError("Handshake client_id mismatch")
+                session_key = self._rsa_server.unwrap_aes_key(
+                    wrapped_key,
+                    expected_key_sizes=(AES_128_KEY_SIZE_BYTES,),
+                )
+            except (ProtocolError, ValueError, TypeError) as error:
+                try:
+                    client.send({"message_type": MSG_ERROR, "detail": str(error)})
+                except OSError:
+                    pass
+                raise ProtocolError(f"RSA handshake failed for {client.client_id}: {error}") from error
+
+            bytes_sent += client.send_measured(
+                build_key_exchange_complete_header(client.client_id, self.key_exchange)
+            )
+
+        metrics = KeyExchangeMetrics(
+            method=self.key_exchange,
+            role="server",
+            client_id=client.client_id,
+            key_generation_ms=self._key_generation_ms,
+            key_exchange_ms=exchange_timer.elapsed_ms,
+            bytes_sent=bytes_sent,
+            bytes_received=bytes_received,
+        )
+        self.handshake_recorder.record(metrics)
+        return session_key
+
     def _handle_connection(self, connection: socket.socket) -> None:
         # The first frame identifies the client; later frames contain its messages.
         client: ConnectedClient | None = None
+        registered_in_map = False
         # Keep progress for PDF transfers started on this connection.
         active_files: dict[str, dict[str, Any]] = {}
         try:
@@ -96,20 +229,38 @@ class RelayServer:
             if registration is None:
                 return
             header, _ = registration
-            if header.get("message_type") != "register":
+            if header.get("message_type") != MSG_REGISTER:
                 raise ProtocolError("First frame must register the client")
             client_id = header.get("client_id")
             if client_id not in {"client-a", "client-b"}:
                 raise ProtocolError("client_id must be client-a or client-b")
 
             client = ConnectedClient(client_id, connection)
-            # Add this connection to the shared client list.
+            self._validate_registration_mode(client, header)
+
+            client.send(
+                build_registered_header(
+                    client_id,
+                    mode=self.mode,
+                    key_exchange=self.key_exchange if self.mode == MODE_SECURE else None,
+                )
+            )
+
+            if self.mode == MODE_SECURE:
+                client.session_key = self._perform_rsa_handshake(client)
+                print(f"Established RSA-OAEP session key for {client_id}", flush=True)
+
+            # Add this authenticated connection (and session key, if secure) to the shared state.
             with self._clients_lock:
                 previous = self._clients.get(client_id)
                 self._clients[client_id] = client
+                if client.session_key is not None:
+                    self._session_keys[client_id] = client.session_key
+                else:
+                    self._session_keys.pop(client_id, None)
+                registered_in_map = True
             if previous is not None:
                 previous.connection.close()
-            client.send({"message_type": "registered", "client_id": client_id})
             print(f"Registered {client_id}", flush=True)
 
             while not self._stop.is_set():
@@ -125,10 +276,11 @@ class RelayServer:
         finally:
             for file_state in active_files.values():
                 file_state["file"].close()
-            if client is not None:
+            if client is not None and registered_in_map:
                 with self._clients_lock:
                     if self._clients.get(client.client_id) is client:
                         del self._clients[client.client_id]
+                        self._session_keys.pop(client.client_id, None)
                 print(f"Disconnected {client.client_id}", flush=True)
             connection.close()
 

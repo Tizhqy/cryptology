@@ -18,8 +18,8 @@ def main() -> None:
     # Read command-line options for the config file and lab mode.
     parser = argparse.ArgumentParser(description="Cryptology lab relay server")
     parser.add_argument("--config", default="config/server.json")
-    # This first milestone only supports insecure plaintext mode.
-    parser.add_argument("--mode", choices=["insecure"], required=True)
+    parser.add_argument("--mode", choices=["insecure", "secure"], required=True)
+    parser.add_argument("--key-exchange", choices=["rsa-oaep"], default="rsa-oaep")
     parser.add_argument("--received-dir", default="received")
     arguments = parser.parse_args()
 
@@ -35,6 +35,8 @@ def main() -> None:
         max_file_size_bytes=transfer["max_file_size_bytes"],
         chunk_size_bytes=transfer["chunk_size_bytes"],
         received_directory=arguments.received_dir,
+        mode=arguments.mode,
+        key_exchange=arguments.key_exchange,
     )
 
     # Start listening; the server accepts client connections in the background.

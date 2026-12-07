@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib      #our summary verifier
+import json
 import socket
 import threading    #manage more than one client connection at once
 import uuid         #unique pdf ids
@@ -15,9 +16,11 @@ from pathlib import Path
 from typing import Any
 
 from shared.crypto import (
+    AES_GCM_OVERHEAD_BYTES,
     KeyExchangeMeasurementRecorder,
     KeyExchangeMetrics,
     RSAKeyExchangeServer,
+    SecureChannel,
     Stopwatch,
 )
 from shared.protocol.framing import ProtocolError, receive_frame, send_frame
@@ -48,6 +51,7 @@ class ConnectedClient:
     client_id: str              #client-a
     connection: socket.socket   #open tcp connection with client-a
     session_key: bytes | None = None
+    channel: SecureChannel | None = None
     send_lock: threading.Lock = field(default_factory=threading.Lock)
                 # Each client has its own lock; it prevents overlapping sends on that connection.
     def send(self, header: dict[str, Any], payload: bytes = b"") -> None:
@@ -57,6 +61,13 @@ class ConnectedClient:
     def send_measured(self, header: dict[str, Any], payload: bytes = b"") -> int:
         with self.send_lock:
             return send_frame_measured(self.connection, header, payload)
+
+    def send_secure(self, header: dict[str, Any], plaintext: bytes = b"") -> None:
+        if self.channel is None:
+            raise ProtocolError(f"Secure channel is not initialized for {self.client_id}")
+        with self.send_lock:
+            out_header, out_payload = self.channel.encrypt_frame(header, plaintext)
+            send_frame(self.connection, out_header, out_payload)
 
 
 class RelayServer:
@@ -248,7 +259,8 @@ class RelayServer:
 
             if self.mode == MODE_SECURE:
                 client.session_key = self._perform_rsa_handshake(client)
-                print(f"Established RSA-OAEP session key for {client_id}", flush=True)
+                client.channel = SecureChannel(client.session_key, client.client_id, is_server=True)
+                print(f"Established {self.key_exchange} session key for {client_id}", flush=True)
 
             # Add this authenticated connection (and session key, if secure) to the shared state.
             with self._clients_lock:
@@ -263,9 +275,14 @@ class RelayServer:
                 previous.connection.close()
             print(f"Registered {client_id}", flush=True)
 
+            max_payload = (
+                self.max_file_size_bytes + AES_GCM_OVERHEAD_BYTES
+                if self.mode == MODE_SECURE
+                else self.max_file_size_bytes
+            )
             while not self._stop.is_set():
                 # Read one complete frame, then ask the relay logic to route it.
-                result = receive_frame(connection, self.max_file_size_bytes)
+                result = receive_frame(connection, max_payload)
                 if result is None:
                     break
                 frame_header, payload = result
@@ -297,10 +314,48 @@ class RelayServer:
         if receiver_id not in {"client-a", "client-b"} or receiver_id == sender.client_id:
             raise ProtocolError("Invalid receiver_id")
 
+        if self.mode == MODE_SECURE:
+            if sender.channel is None or header.get("encrypted") is not True:
+                detail = "Plaintext frame rejected in secure mode"
+                try:
+                    sender.send({"message_type": MSG_ERROR, "detail": detail})
+                except OSError:
+                    pass
+                raise ProtocolError(detail)
+
+            verify_header = dict(header)
+            verify_header["sender_id"] = sender.client_id
+            try:
+                payload = sender.channel.decrypt_frame(verify_header, payload)
+            except ValueError as error:
+                detail = f"AES-GCM verification failed: {error}"
+                try:
+                    sender.send({"message_type": MSG_ERROR, "detail": detail})
+                except OSError:
+                    pass
+                raise ProtocolError(detail) from error
+
         with self._clients_lock:
             receiver = self._clients.get(receiver_id)
         if receiver is None:
-            sender.send({"message_type": "error", "detail": f"{receiver_id} is not connected"})
+            if message_type != "delivery_ack":
+                sender.send({"message_type": MSG_ERROR, "detail": f"{receiver_id} is not connected"})
+            return
+
+        if message_type == "delivery_ack":
+            receiver.send({
+                "message_type": "ack",
+                "ack_stage": "receiver_delivered",
+                "message_id": header.get("message_id"),
+                "receiver_id": sender.client_id,
+            })
+            return
+
+        if self.mode == MODE_SECURE:
+            if receiver.channel is None:
+                sender.send({"message_type": MSG_ERROR, "detail": f"{receiver_id} secure channel unavailable"})
+                return
+            self._relay_secure_frame(sender, receiver, header, payload, active_files)
             return
 
         outgoing = dict(header)
@@ -311,7 +366,11 @@ class RelayServer:
             text = payload.decode("utf-8")
             print(f"Plaintext from {sender.client_id} to {receiver_id}: {text}", flush=True)
             receiver.send(outgoing, payload)
-            sender.send({"message_type": "ack", "message_id": header.get("message_id")})
+            sender.send({
+                "message_type": "ack",
+                "ack_stage": "server_received",
+                "message_id": header.get("message_id"),
+            })
             return
 
         file_id = header.get("file_id")
@@ -373,7 +432,134 @@ class RelayServer:
                 raise ProtocolError("Received PDF SHA-256 does not match metadata")
             print(f"Saved PDF on server: {state['stored_name']}", flush=True)
             receiver.send(outgoing)
-            sender.send({"message_type": "ack", "message_id": file_id})
+            sender.send({
+                "message_type": "ack",
+                "ack_stage": "server_received",
+                "message_id": file_id,
+            })
+            return
+
+        raise ProtocolError(f"Unsupported message_type: {message_type}")
+
+    def _relay_secure_frame(
+        self,
+        sender: ConnectedClient,
+        receiver: ConnectedClient,
+        header: dict[str, Any],
+        plaintext: bytes,
+        active_files: dict[str, dict[str, Any]],
+    ) -> None:
+        message_type = header.get("message_type")
+        receiver_id = receiver.client_id
+
+        if message_type == "text":
+            text = plaintext.decode("utf-8")
+            print(f"[SECURE] Decrypted text from {sender.client_id} to {receiver_id}: {text}", flush=True)
+            out_header = {
+                "message_type": "text",
+                "sender_id": sender.client_id,
+                "receiver_id": receiver_id,
+                "message_id": header.get("message_id"),
+            }
+            receiver.send_secure(out_header, plaintext)
+            sender.send({
+                "message_type": "ack",
+                "ack_stage": "server_received",
+                "message_id": header.get("message_id"),
+            })
+            return
+
+        file_id = header.get("file_id")
+        if not isinstance(file_id, str) or not file_id:
+            raise ProtocolError("File frame is missing file_id")
+
+        if message_type == "file_start":
+            try:
+                metadata = json.loads(plaintext.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ProtocolError("Invalid encrypted PDF metadata") from error
+            if not isinstance(metadata, dict):
+                raise ProtocolError("Encrypted PDF metadata must be a JSON object")
+
+            file_name = Path(str(metadata.get("file_name", ""))).name
+            file_size = metadata.get("file_size")
+            expected_hash = metadata.get("sha256")
+            if not file_name.lower().endswith(".pdf"):
+                raise ProtocolError("Only PDF files are allowed")
+            if not isinstance(file_size, int) or not 0 <= file_size <= self.max_file_size_bytes:
+                raise ProtocolError("PDF exceeds configured maximum size")
+            if not isinstance(expected_hash, str) or len(expected_hash) != 64:
+                raise ProtocolError("Invalid PDF SHA-256")
+
+            self.received_directory.mkdir(parents=True, exist_ok=True)
+            stored_name = f"{uuid.uuid4().hex}_{file_name}"
+            output = (self.received_directory / stored_name).open("wb")
+            active_files[file_id] = {
+                "file": output,
+                "hash": hashlib.sha256(),
+                "size": 0,
+                "expected_size": file_size,
+                "expected_hash": expected_hash,
+                "next_sequence": 0,
+                "stored_name": stored_name,
+            }
+            canonical_meta = json.dumps(
+                {"file_name": file_name, "file_size": file_size, "sha256": expected_hash},
+                separators=(",", ":"),
+            ).encode("utf-8")
+            out_header = {
+                "message_type": "file_start",
+                "sender_id": sender.client_id,
+                "receiver_id": receiver_id,
+                "file_id": file_id,
+            }
+            receiver.send_secure(out_header, canonical_meta)
+            return
+
+        state = active_files.get(file_id)
+        if state is None:
+            raise ProtocolError("File transfer was not started")
+
+        if message_type == "file_chunk":
+            sequence = header.get("sequence_number")
+            if sequence != state["next_sequence"]:
+                raise ProtocolError("Unexpected PDF chunk sequence")
+            if len(plaintext) > self.chunk_size_bytes:
+                raise ProtocolError("PDF chunk exceeds configured chunk size")
+            state["file"].write(plaintext)
+            state["hash"].update(plaintext)
+            state["size"] += len(plaintext)
+            state["next_sequence"] += 1
+            out_header = {
+                "message_type": "file_chunk",
+                "sender_id": sender.client_id,
+                "receiver_id": receiver_id,
+                "file_id": file_id,
+                "sequence_number": sequence,
+            }
+            receiver.send_secure(out_header, plaintext)
+            return
+
+        if message_type == "file_complete":
+            state["file"].close()
+            del active_files[file_id]
+            if state["size"] != state["expected_size"]:
+                raise ProtocolError("Received PDF size does not match metadata")
+            if state["hash"].hexdigest() != state["expected_hash"]:
+                raise ProtocolError("Received PDF SHA-256 does not match metadata")
+            print(f"[SECURE] Saved decrypted PDF on server: {state['stored_name']}", flush=True)
+            out_header = {
+                "message_type": "file_complete",
+                "sender_id": sender.client_id,
+                "receiver_id": receiver_id,
+                "file_id": file_id,
+            }
+            receiver.send_secure(out_header, b"")
+            sender.send({
+                "message_type": "ack",
+                "ack_stage": "server_received",
+                "message_id": file_id,
+            })
             return
 
         raise ProtocolError(f"Unsupported message_type: {message_type}")

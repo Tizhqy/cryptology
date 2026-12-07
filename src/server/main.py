@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
+import threading
 from pathlib import Path
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +23,11 @@ def main() -> None:
     parser.add_argument("--mode", choices=["insecure", "secure"], required=True)
     parser.add_argument("--key-exchange", choices=["rsa-oaep"], default="rsa-oaep")
     parser.add_argument("--received-dir", default="received")
+    parser.add_argument(
+        "--non-interactive",
+        action="store_true",
+        help="Run until SIGINT/SIGTERM instead of waiting for stdin Enter (for systemd/headless).",
+    )
     arguments = parser.parse_args()
 
     # Load server address and file transfer limits from the JSON config.
@@ -41,11 +48,26 @@ def main() -> None:
 
     # Start listening; the server accepts client connections in the background.
     server.start()
+    stop_signal = threading.Event()
+
+    def _handle_shutdown_signal(_signum: int, _frame: object) -> None:
+        stop_signal.set()
+
+    for sig_name in ("SIGINT", "SIGTERM"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            signal.signal(sig, _handle_shutdown_signal)
+
     try:
-        # Keep this program open until Enter or Ctrl+C is pressed.
-        while True:
-            input("Server running. Press Enter to stop. ")
-            break
+        if arguments.non_interactive or not sys.stdin.isatty():
+            print("Server running in non-interactive mode. Send SIGINT/SIGTERM to stop.", flush=True)
+            while not stop_signal.is_set():
+                stop_signal.wait(timeout=0.5)
+        else:
+            # Keep this program open until Enter or Ctrl+C is pressed.
+            while True:
+                input("Server running. Press Enter to stop. ")
+                break
     except (EOFError, KeyboardInterrupt):
         pass
     finally:

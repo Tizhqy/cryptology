@@ -1,7 +1,14 @@
 """Crypto package initialization."""
 
-from src.shared.crypto.rsa_oaep import RSAKeyExchangeServer, RSAKeyExchangeClient
+from .metrics import KeyExchangeMeasurementRecorder, KeyExchangeMetrics, Stopwatch
+from .rsa_oaep import RSAKeyExchangeClient, RSAKeyExchangeServer
 
-__all__ = ["RSAKeyExchangeServer", "RSAKeyExchangeClient"]
+__all__ = [
+    "KeyExchangeMeasurementRecorder",
+    "KeyExchangeMetrics",
+    "RSAKeyExchangeClient",
+    "RSAKeyExchangeServer",
+    "Stopwatch",
+]
 
 

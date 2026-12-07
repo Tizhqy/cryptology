@@ -1,0 +1,20 @@
+[Unit]
+Description=Cryptology Secure Relay Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/cryptology
+Environment=PYTHONUNBUFFERED=1
+Environment=CRYPTOLOGY_MODE=secure
+Environment=CRYPTOLOGY_KEY_EXCHANGE=rsa-oaep
+EnvironmentFile=-/etc/default/cryptology
+ExecStart=/opt/cryptology/.venv/bin/python src/server/main.py --config config/server.json --mode ${CRYPTOLOGY_MODE} --key-exchange ${CRYPTOLOGY_KEY_EXCHANGE} --non-interactive
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

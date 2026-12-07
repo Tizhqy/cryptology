@@ -161,7 +161,7 @@ class RsaOaepClientProvider(ClientKeyExchangeProvider):
         return state
 
 
-SUPPORTED_KEY_EXCHANGE_METHODS = ("rsa-oaep",)
+SUPPORTED_KEY_EXCHANGE_METHODS = ("rsa-oaep", "dh-2048")
 
 
 def create_server_provider(
@@ -172,6 +172,10 @@ def create_server_provider(
     """Instantiate a ServerKeyExchangeProvider for the requested method."""
     if method == "rsa-oaep":
         return RsaOaepServerProvider(rsa_server=rsa_server)
+    if method == "dh-2048":
+        from .dh_2048 import Dh2048ServerProvider
+
+        return Dh2048ServerProvider()
     raise ValueError(f"Unsupported key_exchange method: {method}")
 
 
@@ -179,4 +183,8 @@ def create_client_provider(method: str) -> ClientKeyExchangeProvider:
     """Instantiate a ClientKeyExchangeProvider for the requested method."""
     if method == "rsa-oaep":
         return RsaOaepClientProvider()
+    if method == "dh-2048":
+        from .dh_2048 import Dh2048ClientProvider
+
+        return Dh2048ClientProvider()
     raise ValueError(f"Unsupported key_exchange method: {method}")

@@ -10,6 +10,16 @@ from .aes_gcm import (
     SecureChannel,
     build_frame_aad,
 )
+from .dh_2048 import (
+    DH_2048_GENERATOR_G,
+    DH_2048_PRIME_P,
+    DH_2048_PUBLIC_KEY_BYTES,
+    DH_2048_SUBGROUP_Q,
+    Dh2048ClientProvider,
+    Dh2048ServerProvider,
+    derive_dh_aes_128_key,
+    validate_dh_public_bytes,
+)
 from .identity import ServerIdentity, verify_server_hello
 from .key_exchange import (
     SUPPORTED_KEY_EXCHANGE_METHODS,
@@ -30,8 +40,14 @@ __all__ = [
     "AES_128_KEY_SIZE_BYTES",
     "AES_GCM_OVERHEAD_BYTES",
     "ClientKeyExchangeProvider",
+    "DH_2048_GENERATOR_G",
+    "DH_2048_PRIME_P",
+    "DH_2048_PUBLIC_KEY_BYTES",
+    "DH_2048_SUBGROUP_Q",
     "DIR_CLIENT_TO_SERVER",
     "DIR_SERVER_TO_CLIENT",
+    "Dh2048ClientProvider",
+    "Dh2048ServerProvider",
     "GCM_TAG_SIZE_BYTES",
     "KeyExchangeMeasurementRecorder",
     "KeyExchangeMetrics",
@@ -49,9 +65,11 @@ __all__ = [
     "compute_handshake_transcript_hash",
     "create_client_provider",
     "create_server_provider",
+    "derive_dh_aes_128_key",
     "derive_key_confirmation_mac",
     "verify_key_confirmation_mac",
     "verify_server_hello",
+    "validate_dh_public_bytes",
 ]
 
 

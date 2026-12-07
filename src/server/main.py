@@ -14,6 +14,7 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
 from relay import RelayServer
+from shared.crypto import SUPPORTED_KEY_EXCHANGE_METHODS
 
 
 def main() -> None:
@@ -21,7 +22,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Cryptology lab relay server")
     parser.add_argument("--config", default="config/server.json")
     parser.add_argument("--mode", choices=["insecure", "secure"], required=True)
-    parser.add_argument("--key-exchange", choices=["rsa-oaep"], default="rsa-oaep")
+    parser.add_argument(
+        "--key-exchange",
+        choices=list(SUPPORTED_KEY_EXCHANGE_METHODS),
+        default="rsa-oaep",
+    )
     parser.add_argument("--received-dir", default="received")
     parser.add_argument(
         "--non-interactive",

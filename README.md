@@ -16,20 +16,30 @@ Proje bir sunucu ve ayni client uygulamasinin iki instance'i ile calisir. Client
 
 ## Durum
 
-Ilk calisan milestone tamamlandi: insecure TCP modunda Client A -> Server -> Client B plaintext mesaj ve PDF aktarimi yapabiliyor. Manuel AES-128/192/256 deneyleri test vektorleriyle dogrulandi. Client tarafinda AES-128-GCM adapter'i ve unit testleri de hazir; ancak bu adapter henuz client/server mesaj akisina bagli degil. RSA key exchange, secure text/PDF aktarimi ve Electron henuz tamamlanmadi.
+- **Insecure mod**: Client A -> Server -> Client B plaintext mesaj ve PDF aktarimi calisiyor.
+- **Secure mod (AES-128-GCM + RSA-2048 OAEP + DH-2048)**:
+  - Her iki istemci sunucuyla bagimsiz handshake yaparak ayri 16-byte AES-128 oturum anahtari kurar (`rsa-oaep` veya RFC 3526 Group 14 `dh-2048` + HKDF-SHA256).
+  - Sunucu Ed25519 kimlik imzasi (opsiyonel SHA-256 fingerprint sabitleme), transcript-bagli `key_confirm` MAC, yon-etiketli 12-byte nonce, AAD baglama, tekil-artan `seq` replay korumasi ve iki asamali ACK (`server_received` / `receiver_delivered`) aktiftir.
+  - Sunucu gelen sifreli metni cozer/yazar, PDF'yi dogrular ve kaydeder; diger istemciye o istemcinin anahtariyla yeniden sifreleyerek iletir.
+- **Manuel AES deneyleri**: `experiments/manual_aes/mehmet_aes.py` ve `yusuf_aes.py` NIST vektorleri ve `cryptography` karsilastirmalariyla dogrulandi.
+- **Siradaki adimlar (Gun 5–14)**: ECDH P-256, ML-KEM-768, JSON Lines Electron koprusu, AWS & istemci Wireshark `.pcapng` kayitlari ve teknik rapor.
 
 ## Tamamlanan Dosyalar
 
 - `src/shared/protocol/framing.py`: TCP byte akisina 4-byte header uzunlugu, JSON header ve binary payload yapisini ekler; tam frame gonderip alir.
-- `src/server/main.py`: Server config'ini yukler ve relay server'i baslatir.
-- `src/server/relay.py`: Client kaydi alir, `receiver_id` ile yonlendirme yapar, plaintext mesaji konsola yazar; PDF parcalarini kaydeder, boyut/hash kontrolu yapar ve aliciya aktarir.
-- `src/clients/client-app/main.py`: Client'i server'a baglar; metin gonderir, PDF'yi parcalara ayirir, gelen PDF'yi yeniden kurup hash'ini dogrular.
+- `src/shared/protocol/handshake.py`: Handshake mesaj basliklari, dogrulama ve TCP wire-byte olcum yardimcilari.
+- `src/shared/crypto/aes_gcm.py` & `src/server/infrastructure/cryptography/aes_gcm.py`: Yon-bazli nonce, AAD, replay korumali `SecureChannel` AES-128-GCM tasima katmani.
+- `src/shared/crypto/identity.py`: Sunucu Ed25519 kimlik imzasi ve fingerprint pinleme dogrulamasi.
+- `src/shared/crypto/key_exchange.py`: Ortak `ServerKeyExchangeProvider` / `ClientKeyExchangeProvider` arayuzu, transcript hash ve `key_confirm` MAC.
+- `src/shared/crypto/rsa_oaep.py`: RSA-2048 OAEP (SHA-256) anahtar sarma/acma.
+- `src/shared/crypto/dh_2048.py`: RFC 3526 Group 14 ephemeral DH-2048, alt-grup dogrulamasi ve HKDF-SHA256.
+- `src/shared/crypto/metrics.py`: Handshake sure ve wire-byte olcum kaydedicisi (JSON/CSV export).
+- `src/server/main.py` & `src/server/relay.py`: Insecure/secure relay server (`rsa-oaep`, `dh-2048`), headless `--non-interactive` systemd destegi.
+- `src/clients/client-app/main.py`: Insecure/secure CLI client (metin, parcali PDF, cift ACK, fingerprint pinleme).
 - `config/server.json`, `config/client-a.json`, `config/client-b.json`: Server adresi, port, client kimligi ve transfer limitlerini tanimlar.
-- `tests/integration/test_insecure_relay.py`: Insecure text/PDF relay, ACK, client kapanisi ve PDF yeniden kurma akislarini test eder.
-- `experiments/manual_aes/mehmet_aes.py`, `experiments/manual_aes/yusuf_aes.py`: Uygulama ag akisindan bagimsiz manuel AES deneyleri.
-- `tests/experiments/test_mehmet_aes.py`, `tests/experiments/test_manual_aes.py`: Manuel AES test vektorlerini, round-trip ve ilgili matematik kontrollerini test eder.
-- `src/clients/client-app/infrastructure/cryptography/aes_gcm.py`: Client tarafinda AES-128-GCM encrypt/decrypt, nonce ve AAD destegi saglar. Henuz `main.py` tarafindan cagrilmadigi icin secure mode'u tek basina etkinlestirmez.
-- `tests/unit/test_client_aes_gcm.py`: AES-GCM round-trip, nonce, AAD, degistirilmis ciphertext ve gecersiz anahtar testleri.
+- `experiments/manual_aes/mehmet_aes.py`, `experiments/manual_aes/yusuf_aes.py`, `experiments/manual_aes/MANUEL_AES_RAPORU.md`: Uygulama ag akisindan bagimsiz manuel AES deneyleri ve Bölüm 5 analizi.
+- `docs/` (`IPC_CONTRACT.md`, `PROTOCOL.md`, `ARCHITECTURE.md`, `SETUP_WINDOWS.md`, `SETUP_AWS.md`, `WIRESHARK.md`, `BENCHMARK.md`, `TASK_DISTRIBUTION.md`) ve `infra/` (`cryptology.service`, `deploy.sh`).
+- `tests/`: Unit, experiment ve integration testleri (insecure relay, AES-GCM, RSA-OAEP, DH-2048, replay/tamper/downgrade).
 
 ## Insecure Aktarim Akisi
 
@@ -69,9 +79,13 @@ AES-GCM adapter'i bu akistan henuz cagrilmaz. Guvenli akista her client'in ayri 
 - `docs`: Mimari kararlar, tehdit modeli ve deney notlari.
 - `scripts`: Tekrarlanabilir gelistirme ve kontrol komutlari.
 
-## Baslangic (Windows)
+## Baslangic (Windows & AWS)
 
-Python 3.11 veya ustunu kullanin. Ilk milestone runtime icin harici paket gerektirmez. Test icin `python -m pip install -r requirements.txt` calistirin.
+Detayli kurulum ve Wireshark rehberleri icin [docs/SETUP_WINDOWS.md](docs/SETUP_WINDOWS.md), [docs/SETUP_AWS.md](docs/SETUP_AWS.md) ve [docs/WIRESHARK.md](docs/WIRESHARK.md) dosyalarina bakin.
+
+Python 3.12 kullanin ve bagimliliklari kurun: `python -m pip install -r requirements.txt`.
+
+### Guvensiz Mod (`insecure`)
 
 1. Terminal 1'de sunucuyu baslatin:
 
@@ -82,23 +96,40 @@ python src/server/main.py --config config/server.json --mode insecure
 2. Terminal 2'de Client B'yi baslatin:
 
 ```powershell
-python src/clients/client-app/main.py --config config/client-b.json --mode insecure
+python src/clients/client-app/main.py --config config/client-b.json --mode insecure --downloads downloads-b
 ```
 
 3. Terminal 3'te Client A'yi baslatin:
 
 ```powershell
-python src/clients/client-app/main.py --config config/client-a.json --mode insecure
+python src/clients/client-app/main.py --config config/client-a.json --mode insecure --downloads downloads-a
 ```
 
-Client A'da normal yazi mesaj gonderir. PDF icin `/file "C:\\path\\sample.pdf"`, cikmak icin `/quit` yazin. Client B gelen mesaji ve dosyayi alir. Server'in durdugu bilgisayarda `received/`, Client B'de `downloads/` olusur.
+### Guvenli Mod (`secure`: `rsa-oaep` veya `dh-2048`)
 
-Iki farkli bilgisayarda calistirirken `client-a.json` ve `client-b.json` icindeki `server_host` degerini Server bilgisayarinin LAN IP adresi yapin; TCP 5050 icin yerel firewall izni gerekebilir. Ilk Wireshark denemelerini yalnizca kendi bilgisayarlarinizda ve sentetik veriyle yapin.
+1. Terminal 1 (Server):
+
+```powershell
+python src/server/main.py --config config/server.json --mode secure --key-exchange dh-2048
+```
+
+2. Terminal 2 (Client B) ve Terminal 3 (Client A):
+
+```powershell
+python src/clients/client-app/main.py --config config/client-b.json --mode secure --key-exchange dh-2048 --downloads downloads-b
+python src/clients/client-app/main.py --config config/client-a.json --mode secure --key-exchange dh-2048 --downloads downloads-a
+```
+
+*(Opsiyonel: `--pinned-fingerprint <SUNUCU_SHA256_FINGERPRINT>` ile sunucu Ed25519 kimligini sabitleyin.)*
+
+Client A'da normal yazi mesaj gonderir. PDF icin `/file "C:\\path\\sample.pdf"`, cikmak icin `/quit` yazin. Client B gelen mesaji ve dosyayi alir. Server'in durdugu bilgisayarda `received/`, Client'larda belirtilen `--downloads` klasoru olusur.
+
+Iki farkli bilgisayarda (ornegin AWS EC2 sunucu + yerel Windows istemciler) calistirirken `client-a.json` ve `client-b.json` icindeki `server_host` degerini Server'in IP adresi yapin ve TCP `5050` portuna izin verin. Yalnizca kendi laboratuvar sistemlerinizde ve sentetik veriyle test edin.
 
 ## Test
 
 ```powershell
-python -m pytest tests/integration/test_insecure_relay.py -q
+python -m pytest -v
 ```
 
 ## Uygulama sirasi

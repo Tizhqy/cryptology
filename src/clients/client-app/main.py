@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import hashlib
 import json
 import socket
@@ -18,11 +20,15 @@ sys.path.insert(0, str(SOURCE_ROOT))
 
 from shared.crypto import (  # noqa: E402
     AES_GCM_OVERHEAD_BYTES,
+    SUPPORTED_KEY_EXCHANGE_METHODS,
     KeyExchangeMeasurementRecorder,
     KeyExchangeMetrics,
-    RSAKeyExchangeClient,
     SecureChannel,
     Stopwatch,
+    compute_handshake_transcript_hash,
+    create_client_provider,
+    verify_key_confirmation_mac,
+    verify_server_hello,
 )
 from shared.protocol.framing import ProtocolError, receive_frame, send_frame  # noqa: E402
 from shared.protocol.handshake import (  # noqa: E402
@@ -52,16 +58,22 @@ class Client:   # manages the client connection and receive/send operations
         download_directory: str,
         *,
         key_exchange: str = KEY_EXCHANGE_RSA_OAEP,
+        pinned_server_fingerprint: str | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         if mode not in VALID_MODES:
             raise ValueError(f"Unsupported mode: {mode}")
-        if mode == MODE_SECURE and key_exchange != KEY_EXCHANGE_RSA_OAEP:
-            raise ValueError(f"Unsupported key_exchange for RSA handshake: {key_exchange}")
+        if mode == MODE_SECURE and key_exchange not in SUPPORTED_KEY_EXCHANGE_METHODS:
+            raise ValueError(f"Unsupported key_exchange: {key_exchange}")
 
         self.settings = settings
         self.mode = mode
         self.key_exchange = key_exchange
+        configured_fp = settings.get("security", {}).get("pinned_server_fingerprint")
+        self.pinned_server_fingerprint = (
+            pinned_server_fingerprint if pinned_server_fingerprint is not None else configured_fp
+        )
+        self.verified_server_fingerprint: str | None = None
         self.client_id = settings["node"]["client_id"]
         self.receiver_id = "client-b" if self.client_id == "client-a" else "client-a"
         self.max_file_size = settings["transfer"]["max_file_size_bytes"]
@@ -91,25 +103,30 @@ class Client:   # manages the client connection and receive/send operations
         self.stop_event.clear()
         self.connection = socket.create_connection((node["server_host"], node["server_port"]))
         try:
-            self.send(
-                build_register_header(
-                    self.client_id,
-                    mode=self.mode,
-                    key_exchange=self.key_exchange if self.mode == MODE_SECURE else None,
-                )
+            register_header = build_register_header(
+                self.client_id,
+                mode=self.mode,
+                key_exchange=self.key_exchange if self.mode == MODE_SECURE else None,
             )
+            self.send(register_header)
             response = receive_frame(self.connection, 0)
             if response is None:
                 raise ConnectionError("Server did not register this client")
-            response_type = response[0].get("message_type")
+            registered_header = response[0]
+            response_type = registered_header.get("message_type")
             if response_type == MSG_ERROR:
-                detail = response[0].get("detail", "Registration rejected")
+                detail = registered_header.get("detail", "Registration rejected")
                 raise ConnectionError(f"Server rejected registration: {detail}")
             if response_type != MSG_REGISTERED:
                 raise ConnectionError("Server did not register this client")
 
             if self.mode == MODE_SECURE:
-                self.session_key = self._perform_rsa_handshake()
+                if (
+                    registered_header.get("mode") != MODE_SECURE
+                    or registered_header.get("key_exchange") != self.key_exchange
+                ):
+                    raise ProtocolError("Downgrade or algorithm mismatch detected during registration")
+                self.session_key = self._perform_handshake(register_header, registered_header)
                 self.channel = SecureChannel(self.session_key, self.client_id, is_server=False)
                 print(f"Established 16-byte AES-128 session key via {self.key_exchange}")
         except Exception:
@@ -117,6 +134,7 @@ class Client:   # manages the client connection and receive/send operations
             self.connection = None
             self.session_key = None
             self.channel = None
+            self.verified_server_fingerprint = None
             raise
 
         self.connection.settimeout(None)
@@ -124,24 +142,58 @@ class Client:   # manages the client connection and receive/send operations
         self._receive_thread = threading.Thread(target=self._receive_loop)
         self._receive_thread.start()
 
-    def _perform_rsa_handshake(self) -> bytes:
+    def _perform_handshake(
+        self,
+        register_header: dict[str, Any],
+        registered_header: dict[str, Any],
+    ) -> bytes:
         assert self.connection is not None
+        provider = create_client_provider(self.key_exchange)
+
         with Stopwatch() as exchange_timer:
             pk_result = receive_frame_measured(self.connection, MAX_HANDSHAKE_PAYLOAD_SIZE)
             if pk_result is None:
                 raise ProtocolError("Connection closed before receiving server public key")
-            pk_header, public_key_pem, bytes_received = pk_result
+            pk_header, server_payload, bytes_received = pk_result
             validate_handshake_header(pk_header, MSG_SERVER_PUBLIC_KEY, self.key_exchange)
 
-            rsa_client = RSAKeyExchangeClient.from_public_key_pem(public_key_pem)
-            with Stopwatch() as keygen_timer:
-                aes_key = rsa_client.generate_aes_key(AES_128_KEY_SIZE_BYTES)
-            wrapped_key = rsa_client.wrap_aes_key(aes_key)
+            try:
+                nonce_b64 = pk_header["server_nonce"]
+                id_pub_b64 = pk_header["server_identity_pub"]
+                sig_b64 = pk_header["server_signature"]
+                server_nonce = base64.b64decode(nonce_b64, validate=True)
+                server_identity_pub = base64.b64decode(id_pub_b64, validate=True)
+                server_signature = base64.b64decode(sig_b64, validate=True)
+            except (KeyError, TypeError, binascii.Error) as error:
+                raise ProtocolError("Server hello is missing valid Ed25519 authentication fields") from error
 
-            bytes_sent = self.send_measured(
-                build_key_exchange_header(self.client_id, self.key_exchange),
-                wrapped_key,
+            self.verified_server_fingerprint = verify_server_hello(
+                public_key_bytes=server_identity_pub,
+                signature=server_signature,
+                key_exchange=self.key_exchange,
+                client_id=self.client_id,
+                server_nonce=server_nonce,
+                server_payload=server_payload,
+                pinned_fingerprint=self.pinned_server_fingerprint,
             )
+
+            client_payload, provider_state, key_generation_ms = provider.prepare_client_exchange(
+                server_payload
+            )
+            ke_header = build_key_exchange_header(self.client_id, self.key_exchange)
+            bytes_sent = self.send_measured(ke_header, client_payload)
+
+            transcript_hash = compute_handshake_transcript_hash(
+                register_header,
+                registered_header,
+                pk_header,
+                server_payload,
+                ke_header,
+                client_payload,
+            )
+            session_key = provider.finalize_session_key(provider_state, transcript_hash)
+            if len(session_key) != AES_128_KEY_SIZE_BYTES:
+                raise ProtocolError("Derived session key must be 16 bytes")
 
             complete_result = receive_frame_measured(self.connection, MAX_HANDSHAKE_PAYLOAD_SIZE)
             if complete_result is None:
@@ -149,19 +201,24 @@ class Client:   # manages the client connection and receive/send operations
             complete_header, _, complete_bytes = complete_result
             bytes_received += complete_bytes
             validate_handshake_header(complete_header, MSG_KEY_EXCHANGE_COMPLETE, self.key_exchange)
+            verify_key_confirmation_mac(
+                session_key,
+                transcript_hash,
+                str(complete_header.get("key_confirm", "")),
+            )
 
         metrics = KeyExchangeMetrics(
             method=self.key_exchange,
             role="client",
             client_id=self.client_id,
-            key_generation_ms=keygen_timer.elapsed_ms,
+            key_generation_ms=key_generation_ms,
             key_exchange_ms=exchange_timer.elapsed_ms,
             bytes_sent=bytes_sent,
             bytes_received=bytes_received,
         )
         self.last_handshake_metrics = metrics
         self.handshake_recorder.record(metrics)
-        return aes_key
+        return session_key
 
     def send(self, header: dict[str, Any], payload: bytes = b"") -> None:
         # Check the connection, then ask framing.py to package and send the frame.
@@ -432,7 +489,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Cryptology lab client")
     parser.add_argument("--config", required=True, help="Path to client-a.json or client-b.json")
     parser.add_argument("--mode", choices=["insecure", "secure"], required=True)
-    parser.add_argument("--key-exchange", choices=["rsa-oaep"], default="rsa-oaep")
+    parser.add_argument("--key-exchange", choices=list(SUPPORTED_KEY_EXCHANGE_METHODS), default="rsa-oaep")
+    parser.add_argument("--pinned-fingerprint", default=None)
     parser.add_argument("--downloads", default="downloads")
     arguments = parser.parse_args()
     settings = json.loads(Path(arguments.config).read_text(encoding="utf-8"))
@@ -442,6 +500,7 @@ def main() -> None:
         arguments.mode,
         arguments.downloads,
         key_exchange=arguments.key_exchange,
+        pinned_server_fingerprint=arguments.pinned_fingerprint,
     )
     try:
         client.connect()

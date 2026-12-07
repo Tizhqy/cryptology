@@ -48,6 +48,9 @@ def main() -> None:
 
     # Start listening; the server accepts client connections in the background.
     server.start()
+    fingerprint = server.identity_fingerprint()
+    if fingerprint is not None:
+        print(f"Server Identity Fingerprint (SHA-256): {fingerprint}", flush=True)
     stop_signal = threading.Event()
 
     def _handle_shutdown_signal(_signum: int, _frame: object) -> None:

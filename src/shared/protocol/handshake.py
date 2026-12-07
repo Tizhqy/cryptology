@@ -13,6 +13,8 @@ MODE_SECURE = "secure"
 VALID_MODES = frozenset({MODE_INSECURE, MODE_SECURE})
 
 KEY_EXCHANGE_RSA_OAEP = "rsa-oaep"
+KEY_EXCHANGE_DH_2048 = "dh-2048"
+VALID_KEY_EXCHANGES = frozenset({KEY_EXCHANGE_RSA_OAEP, KEY_EXCHANGE_DH_2048})
 AES_128_KEY_SIZE_BYTES = 16
 MAX_HANDSHAKE_PAYLOAD_SIZE = 16 * 1024  # 16 KiB ceiling for PEM keys and wrapped keys
 
@@ -60,12 +62,23 @@ def build_registered_header(
 
 def build_server_public_key_header(
     key_exchange: str = KEY_EXCHANGE_RSA_OAEP,
+    *,
+    server_nonce: str | None = None,
+    server_identity_pub: str | None = None,
+    server_signature: str | None = None,
 ) -> dict[str, Any]:
     """Build the server -> client public key distribution frame header."""
-    return {
+    header: dict[str, Any] = {
         "message_type": MSG_SERVER_PUBLIC_KEY,
         "key_exchange": key_exchange,
     }
+    if server_nonce is not None:
+        header["server_nonce"] = server_nonce
+    if server_identity_pub is not None:
+        header["server_identity_pub"] = server_identity_pub
+    if server_signature is not None:
+        header["server_signature"] = server_signature
+    return header
 
 
 def build_key_exchange_header(
@@ -83,13 +96,18 @@ def build_key_exchange_header(
 def build_key_exchange_complete_header(
     client_id: str,
     key_exchange: str = KEY_EXCHANGE_RSA_OAEP,
+    *,
+    key_confirm: str | None = None,
 ) -> dict[str, Any]:
     """Build the server -> client handshake completion acknowledgement header."""
-    return {
+    header: dict[str, Any] = {
         "message_type": MSG_KEY_EXCHANGE_COMPLETE,
         "client_id": client_id,
         "key_exchange": key_exchange,
     }
+    if key_confirm is not None:
+        header["key_confirm"] = key_confirm
+    return header
 
 
 def validate_handshake_header(

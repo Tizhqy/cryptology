@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib      #our summary verifier
 import json
+import os
 import socket
 import threading    #manage more than one client connection at once
 import uuid         #unique pdf ids
@@ -16,16 +18,23 @@ from pathlib import Path
 from typing import Any
 
 from shared.crypto import (
+    AES_128_KEY_SIZE_BYTES,
     AES_GCM_OVERHEAD_BYTES,
+    SUPPORTED_KEY_EXCHANGE_METHODS,
     KeyExchangeMeasurementRecorder,
     KeyExchangeMetrics,
     RSAKeyExchangeServer,
+    RsaOaepServerProvider,
     SecureChannel,
+    ServerIdentity,
+    ServerKeyExchangeProvider,
     Stopwatch,
+    compute_handshake_transcript_hash,
+    create_server_provider,
+    derive_key_confirmation_mac,
 )
 from shared.protocol.framing import ProtocolError, receive_frame, send_frame
 from shared.protocol.handshake import (
-    AES_128_KEY_SIZE_BYTES,
     KEY_EXCHANGE_RSA_OAEP,
     MAX_HANDSHAKE_PAYLOAD_SIZE,
     MODE_INSECURE,
@@ -83,11 +92,12 @@ class RelayServer:
         mode: str = MODE_INSECURE,
         key_exchange: str = KEY_EXCHANGE_RSA_OAEP,
         rsa_server: RSAKeyExchangeServer | None = None,
+        identity: ServerIdentity | None = None,
     ) -> None:
         if mode not in VALID_MODES:
             raise ValueError(f"Unsupported mode: {mode}")
-        if mode == MODE_SECURE and key_exchange != KEY_EXCHANGE_RSA_OAEP:
-            raise ValueError(f"Unsupported key_exchange for RSA handshake: {key_exchange}")
+        if mode == MODE_SECURE and key_exchange not in SUPPORTED_KEY_EXCHANGE_METHODS:
+            raise ValueError(f"Unsupported key_exchange: {key_exchange}")
 
         self.host = host
         self.port = port
@@ -97,15 +107,14 @@ class RelayServer:
         self.mode = mode
         self.key_exchange = key_exchange
 
-        self._rsa_server: RSAKeyExchangeServer | None = None
-        self._key_generation_ms: float = 0.0
+        self._identity: ServerIdentity | None = None
+        self._key_exchange_provider: ServerKeyExchangeProvider | None = None
         if self.mode == MODE_SECURE:
-            if rsa_server is not None:
-                self._rsa_server = rsa_server
-            else:
-                with Stopwatch() as keygen_timer:
-                    self._rsa_server = RSAKeyExchangeServer()
-                self._key_generation_ms = keygen_timer.elapsed_ms
+            self._identity = identity if identity is not None else ServerIdentity()
+            self._key_exchange_provider = create_server_provider(
+                self.key_exchange,
+                rsa_server=rsa_server,
+            )
 
         self._clients: dict[str, ConnectedClient] = {}
         self._session_keys: dict[str, bytes] = {}
@@ -114,6 +123,18 @@ class RelayServer:
         self._stop = threading.Event()
         self._listener: socket.socket | None = None
         self._accept_thread: threading.Thread | None = None
+
+    def identity_fingerprint(self) -> str | None:
+        """Return SHA-256 hex fingerprint of the server Ed25519 identity key."""
+        if self._identity is None:
+            return None
+        return self._identity.fingerprint()
+
+    def identity_public_key_bytes(self) -> bytes | None:
+        """Return raw 32-byte Ed25519 identity public key when running in secure mode."""
+        if self._identity is None:
+            return None
+        return self._identity.public_key_bytes()
 
     def get_session_key(self, client_id: str) -> bytes | None:
         """Return the active 16-byte AES-128 session key for client_id, if established."""
@@ -125,10 +146,10 @@ class RelayServer:
         return self.handshake_recorder.latest_for_client(client_id)
 
     def public_key_pem(self) -> bytes | None:
-        """Return the server's RSA public key in PEM format when running in secure mode."""
-        if self._rsa_server is None:
-            return None
-        return self._rsa_server.export_public_key_pem()
+        """Return the server's RSA public key in PEM format when using rsa-oaep."""
+        if isinstance(self._key_exchange_provider, RsaOaepServerProvider):
+            return self._key_exchange_provider.public_key_pem()
+        return None
 
     def start(self) -> None:  # Start listening for TCP connections.
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -170,7 +191,7 @@ class RelayServer:
         requested_mode = header.get("mode", MODE_INSECURE)
         if self.mode == MODE_SECURE:
             if requested_mode != MODE_SECURE:
-                detail = "Server requires secure mode with RSA-OAEP handshake"
+                detail = f"Server requires secure mode with {self.key_exchange} handshake"
                 client.send({"message_type": MSG_ERROR, "detail": detail})
                 raise ProtocolError(detail)
             requested_ke = header.get("key_exchange", KEY_EXCHANGE_RSA_OAEP)
@@ -183,45 +204,84 @@ class RelayServer:
             client.send({"message_type": MSG_ERROR, "detail": detail})
             raise ProtocolError(detail)
 
-    def _perform_rsa_handshake(self, client: ConnectedClient) -> bytes:
-        assert self._rsa_server is not None
-        public_key_bytes = self._rsa_server.export_public_key_pem()
+    def _perform_handshake(
+        self,
+        client: ConnectedClient,
+        register_header: dict[str, Any],
+        registered_header: dict[str, Any],
+    ) -> bytes:
+        assert self._key_exchange_provider is not None
+        assert self._identity is not None
+
+        server_payload, provider_state, key_generation_ms = (
+            self._key_exchange_provider.create_server_hello(client.client_id)
+        )
+        server_nonce = os.urandom(16)
+        signature = self._identity.sign_server_hello(
+            key_exchange=self.key_exchange,
+            client_id=client.client_id,
+            server_nonce=server_nonce,
+            server_payload=server_payload,
+        )
+        server_pk_header = build_server_public_key_header(
+            self.key_exchange,
+            server_nonce=base64.b64encode(server_nonce).decode("ascii"),
+            server_identity_pub=self._identity.public_key_b64(),
+            server_signature=base64.b64encode(signature).decode("ascii"),
+        )
 
         with Stopwatch() as exchange_timer:
-            bytes_sent = client.send_measured(
-                build_server_public_key_header(self.key_exchange),
-                public_key_bytes,
-            )
+            bytes_sent = client.send_measured(server_pk_header, server_payload)
             ke_result = receive_frame_measured(client.connection, MAX_HANDSHAKE_PAYLOAD_SIZE)
             if ke_result is None:
-                raise ProtocolError("Connection closed during RSA handshake")
-            ke_header, wrapped_key, bytes_received = ke_result
+                raise ProtocolError(f"Connection closed during {self.key_exchange} handshake")
+            ke_header, client_payload, bytes_received = ke_result
 
             try:
                 validate_handshake_header(ke_header, MSG_KEY_EXCHANGE, self.key_exchange)
                 declared_client_id = ke_header.get("client_id")
                 if declared_client_id is not None and declared_client_id != client.client_id:
                     raise ProtocolError("Handshake client_id mismatch")
-                session_key = self._rsa_server.unwrap_aes_key(
-                    wrapped_key,
-                    expected_key_sizes=(AES_128_KEY_SIZE_BYTES,),
+                transcript_hash = compute_handshake_transcript_hash(
+                    register_header,
+                    registered_header,
+                    server_pk_header,
+                    server_payload,
+                    ke_header,
+                    client_payload,
                 )
+                session_key = self._key_exchange_provider.complete_exchange(
+                    client_payload,
+                    provider_state,
+                    transcript_hash,
+                )
+                if len(session_key) != AES_128_KEY_SIZE_BYTES:
+                    raise ValueError(
+                        f"Derived session key must be {AES_128_KEY_SIZE_BYTES} bytes, got {len(session_key)}"
+                    )
+                key_confirm = derive_key_confirmation_mac(session_key, transcript_hash)
             except (ProtocolError, ValueError, TypeError) as error:
                 try:
                     client.send({"message_type": MSG_ERROR, "detail": str(error)})
                 except OSError:
                     pass
-                raise ProtocolError(f"RSA handshake failed for {client.client_id}: {error}") from error
+                raise ProtocolError(
+                    f"{self.key_exchange} handshake failed for {client.client_id}: {error}"
+                ) from error
 
             bytes_sent += client.send_measured(
-                build_key_exchange_complete_header(client.client_id, self.key_exchange)
+                build_key_exchange_complete_header(
+                    client.client_id,
+                    self.key_exchange,
+                    key_confirm=key_confirm,
+                )
             )
 
         metrics = KeyExchangeMetrics(
             method=self.key_exchange,
             role="server",
             client_id=client.client_id,
-            key_generation_ms=self._key_generation_ms,
+            key_generation_ms=key_generation_ms,
             key_exchange_ms=exchange_timer.elapsed_ms,
             bytes_sent=bytes_sent,
             bytes_received=bytes_received,
@@ -249,16 +309,15 @@ class RelayServer:
             client = ConnectedClient(client_id, connection)
             self._validate_registration_mode(client, header)
 
-            client.send(
-                build_registered_header(
-                    client_id,
-                    mode=self.mode,
-                    key_exchange=self.key_exchange if self.mode == MODE_SECURE else None,
-                )
+            registered_header = build_registered_header(
+                client_id,
+                mode=self.mode,
+                key_exchange=self.key_exchange if self.mode == MODE_SECURE else None,
             )
+            client.send(registered_header)
 
             if self.mode == MODE_SECURE:
-                client.session_key = self._perform_rsa_handshake(client)
+                client.session_key = self._perform_handshake(client, header, registered_header)
                 client.channel = SecureChannel(client.session_key, client.client_id, is_server=True)
                 print(f"Established {self.key_exchange} session key for {client_id}", flush=True)
 

@@ -17,12 +17,13 @@ Proje bir sunucu ve ayni client uygulamasinin iki instance'i ile calisir. Client
 ## Durum
 
 - **Insecure mod**: Client A -> Server -> Client B plaintext mesaj ve PDF aktarimi calisiyor.
-- **Secure mod (AES-128-GCM + RSA-2048 OAEP + DH-2048)**:
-  - Her iki istemci sunucuyla bagimsiz handshake yaparak ayri 16-byte AES-128 oturum anahtari kurar (`rsa-oaep` veya RFC 3526 Group 14 `dh-2048` + HKDF-SHA256).
+- **Secure mod (AES-128-GCM + 4 Anahtar Dagitim Yontemi)**:
+  - Her iki istemci sunucuyla bagimsiz handshake yaparak ayri 16-byte AES-128 oturum anahtari kurar: `rsa-oaep`, `dh-2048` (RFC 3526 Group 14), `ecdh` (P-256) veya `ml-kem-768` (FIPS 203 post-quantum KEM).
   - Sunucu Ed25519 kimlik imzasi (opsiyonel SHA-256 fingerprint sabitleme), transcript-bagli `key_confirm` MAC, yon-etiketli 12-byte nonce, AAD baglama, tekil-artan `seq` replay korumasi ve iki asamali ACK (`server_received` / `receiver_delivered`) aktiftir.
   - Sunucu gelen sifreli metni cozer/yazar, PDF'yi dogrular ve kaydeder; diger istemciye o istemcinin anahtariyla yeniden sifreleyerek iletir.
+- **Electron IPC Koprusu & ClientCore**: `ClientCore` terminal I/O'dan ayrildi; `src/clients/client-app/client_bridge.py` JSON Lines stdin/stdout sozlesmesini (`connect`, `send_message`, `send_file`, `run_benchmark`, `run_aes_test`, `get_status`, `disconnect`) saglar.
 - **Manuel AES deneyleri**: `experiments/manual_aes/mehmet_aes.py` ve `yusuf_aes.py` NIST vektorleri ve `cryptography` karsilastirmalariyla dogrulandi.
-- **Siradaki adimlar (Gun 5–14)**: ECDH P-256, ML-KEM-768, JSON Lines Electron koprusu, AWS & istemci Wireshark `.pcapng` kayitlari ve teknik rapor.
+- **Siradaki adimlar (Gun 8–14)**: Electron arayuz entegrasyonu, AWS & istemci Wireshark `.pcapng` kayitlari, 4x10 resmi benchmark ve 6–10 sayfalik teknik PDF rapor.
 
 ## Tamamlanan Dosyalar
 
@@ -33,13 +34,15 @@ Proje bir sunucu ve ayni client uygulamasinin iki instance'i ile calisir. Client
 - `src/shared/crypto/key_exchange.py`: Ortak `ServerKeyExchangeProvider` / `ClientKeyExchangeProvider` arayuzu, transcript hash ve `key_confirm` MAC.
 - `src/shared/crypto/rsa_oaep.py`: RSA-2048 OAEP (SHA-256) anahtar sarma/acma.
 - `src/shared/crypto/dh_2048.py`: RFC 3526 Group 14 ephemeral DH-2048, alt-grup dogrulamasi ve HKDF-SHA256.
+- `src/shared/crypto/ecdh_p256.py`: ECDH NIST P-256 ephemeral anahtar degisimi, nokta dogrulamasi ve HKDF-SHA256.
+- `src/shared/crypto/ml_kem_768.py`: FIPS 203 ML-KEM-768 post-kuantum KEM (`cryptography>=50.0.2`) ve HKDF-SHA256.
 - `src/shared/crypto/metrics.py`: Handshake sure ve wire-byte olcum kaydedicisi (JSON/CSV export).
-- `src/server/main.py` & `src/server/relay.py`: Insecure/secure relay server (`rsa-oaep`, `dh-2048`), headless `--non-interactive` systemd destegi.
-- `src/clients/client-app/main.py`: Insecure/secure CLI client (metin, parcali PDF, cift ACK, fingerprint pinleme).
+- `src/server/main.py` & `src/server/relay.py`: Insecure/secure relay server (`rsa-oaep`, `dh-2048`, `ecdh`, `ml-kem-768`), `-m src.server.main` ve `--non-interactive` systemd destegi.
+- `src/clients/client-app/application/client_core.py`, `gui-bridge/ipc_bridge.py`, `client_bridge.py`, `main.py`: Terminal I/O'dan ayrilmis `ClientCore`, JSON Lines IPC koprusu ve CLI client.
 - `config/server.json`, `config/client-a.json`, `config/client-b.json`: Server adresi, port, client kimligi ve transfer limitlerini tanimlar.
 - `experiments/manual_aes/mehmet_aes.py`, `experiments/manual_aes/yusuf_aes.py`, `experiments/manual_aes/MANUEL_AES_RAPORU.md`: Uygulama ag akisindan bagimsiz manuel AES deneyleri ve Bölüm 5 analizi.
-- `docs/` (`IPC_CONTRACT.md`, `PROTOCOL.md`, `ARCHITECTURE.md`, `SETUP_WINDOWS.md`, `SETUP_AWS.md`, `WIRESHARK.md`, `BENCHMARK.md`, `TASK_DISTRIBUTION.md`) ve `infra/` (`cryptology.service`, `deploy.sh`).
-- `tests/`: Unit, experiment ve integration testleri (insecure relay, AES-GCM, RSA-OAEP, DH-2048, replay/tamper/downgrade).
+- `docs/` (`HANDOVER_DAY7.md`, `CHEAT_SHEET.md`, `IPC_CONTRACT.md`, `PROTOCOL.md`, `ARCHITECTURE.md`, `SETUP_WINDOWS.md`, `SETUP_AWS.md`, `WIRESHARK.md`, `BENCHMARK.md`, `TASK_DISTRIBUTION.md`) ve `infra/` (`cryptology.service`, `deploy.sh`).
+- `tests/`: Unit, experiment, contract (IPC bridge) ve integration testleri (insecure relay, AES-GCM, RSA-OAEP, DH-2048, ECDH, ML-KEM-768, replay/tamper/downgrade).
 
 ## Insecure Aktarim Akisi
 
@@ -105,19 +108,20 @@ python src/clients/client-app/main.py --config config/client-b.json --mode insec
 python src/clients/client-app/main.py --config config/client-a.json --mode insecure --downloads downloads-a
 ```
 
-### Guvenli Mod (`secure`: `rsa-oaep` veya `dh-2048`)
+### Guvenli Mod (`secure`: `rsa-oaep`, `dh-2048`, `ecdh`, `ml-kem-768`)
 
 1. Terminal 1 (Server):
 
 ```powershell
-python src/server/main.py --config config/server.json --mode secure --key-exchange dh-2048
+python src/server/main.py --config config/server.json --mode secure --key-exchange ml-kem-768
 ```
+*(Alternatif: `python -m src.server.main --config config/server.json --mode secure --key-exchange ml-kem-768`)*
 
 2. Terminal 2 (Client B) ve Terminal 3 (Client A):
 
 ```powershell
-python src/clients/client-app/main.py --config config/client-b.json --mode secure --key-exchange dh-2048 --downloads downloads-b
-python src/clients/client-app/main.py --config config/client-a.json --mode secure --key-exchange dh-2048 --downloads downloads-a
+python src/clients/client-app/main.py --config config/client-b.json --mode secure --key-exchange ml-kem-768 --downloads downloads-b
+python src/clients/client-app/main.py --config config/client-a.json --mode secure --key-exchange ml-kem-768 --downloads downloads-a
 ```
 
 *(Opsiyonel: `--pinned-fingerprint <SUNUCU_SHA256_FINGERPRINT>` ile sunucu Ed25519 kimligini sabitleyin.)*

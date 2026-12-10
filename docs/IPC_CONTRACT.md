@@ -38,7 +38,7 @@ Establish TCP connection to the relay server and perform key exchange when `mode
 ```
 - `client_id`: `"client-a"` or `"client-b"`
 - `mode`: `"insecure"` or `"secure"`
-- `algorithm`: `"rsa-oaep"`, `"dh-2048"`, `"ecdh"` (Day 5), `"ml-kem-768"` (Day 6–7)
+- `algorithm`: `"rsa-oaep"`, `"dh-2048"`, `"ecdh"`, `"ml-kem-768"` (all 4 active; entry point: `python src/clients/client-app/client_bridge.py`)
 - `pinned_fingerprint`: optional 64-char lowercase hex SHA-256 of the server's Ed25519 identity public key.
 
 ### `disconnect`

@@ -192,6 +192,41 @@ class KeyExchangeMeasurementRecorder:
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return path
 
+    def export_raw_csv(self, output_path: str | Path) -> Path:
+        """Write all raw measurement entries to a UTF-8 CSV file."""
+        path = Path(output_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fieldnames = [
+            "method",
+            "role",
+            "client_id",
+            "key_generation_ms",
+            "key_exchange_ms",
+            "bytes_sent",
+            "bytes_received",
+            "network_bytes",
+            "timestamp_utc",
+        ]
+        rows = [item.to_dict() for item in self.records]
+        with path.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+        return path
+
+    def export_summary_json(
+        self,
+        output_path: str | Path,
+        method: str | None = None,
+        role: str | None = None,
+    ) -> Path:
+        """Write aggregated summary statistics to a UTF-8 JSON file."""
+        path = Path(output_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rows = self.summarize(method=method, role=role)
+        path.write_text(json.dumps(rows, indent=2), encoding="utf-8")
+        return path
+
     def export_summary_csv(
         self,
         output_path: str | Path,

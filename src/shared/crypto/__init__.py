@@ -20,6 +20,14 @@ from .dh_2048 import (
     derive_dh_aes_128_key,
     validate_dh_public_bytes,
 )
+from .ecdh_p256 import (
+    ECDH_P256_PUBLIC_KEY_BYTES,
+    ECDH_P256_SHARED_SECRET_BYTES,
+    EcdhP256ClientProvider,
+    EcdhP256ServerProvider,
+    derive_ecdh_aes_128_key,
+    validate_ecdh_p256_public_bytes,
+)
 from .identity import ServerIdentity, verify_server_hello
 from .key_exchange import (
     SUPPORTED_KEY_EXCHANGE_METHODS,
@@ -48,6 +56,10 @@ __all__ = [
     "DIR_SERVER_TO_CLIENT",
     "Dh2048ClientProvider",
     "Dh2048ServerProvider",
+    "ECDH_P256_PUBLIC_KEY_BYTES",
+    "ECDH_P256_SHARED_SECRET_BYTES",
+    "EcdhP256ClientProvider",
+    "EcdhP256ServerProvider",
     "GCM_TAG_SIZE_BYTES",
     "KeyExchangeMeasurementRecorder",
     "KeyExchangeMetrics",
@@ -66,10 +78,12 @@ __all__ = [
     "create_client_provider",
     "create_server_provider",
     "derive_dh_aes_128_key",
+    "derive_ecdh_aes_128_key",
     "derive_key_confirmation_mac",
     "verify_key_confirmation_mac",
     "verify_server_hello",
     "validate_dh_public_bytes",
+    "validate_ecdh_p256_public_bytes",
 ]
 
 

@@ -1,4 +1,3 @@
-# The insecure TCP milestone uses only the Python standard library.
-# pytest runs the test suite; cryptography is used for manual AES library comparison.
-pytest>=8.0
-cryptography>=42.0.0
+# Pinned runtime and test dependencies (includes native FIPS 203 ML-KEM-768 via cryptography>=50).
+pytest==9.0.3
+cryptography==50.0.2

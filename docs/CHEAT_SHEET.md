@@ -57,9 +57,9 @@ Bu doküman, projedeki tüm dosyaların görevini, mesajın baştan sona nasıl 
 İstemci                                                    Sunucu
    |--- register (mode=secure, key_exchange) ----------------->|
    |<-- registered --------------------------------------------|
-   |<-- server_public_key (nonce, id_pub, Ed25519 sig) --------|  payload: RSA PEM veya 256B DH g^a mod p
+   |<-- server_public_key (nonce, id_pub, Ed25519 sig) --------|  payload: RSA PEM | 256B DH | 65B ECDH | 1184B ML-KEM
    |    [Ed25519 imza + opsiyonel fingerprint doğrulama]       |
-   |--- key_exchange ----------------------------------------->|  payload: RSA sarılı 16B key veya 256B DH g^b mod p
+   |--- key_exchange ----------------------------------------->|  payload: 256B RSA-OAEP | 256B DH | 65B ECDH | 1088B ML-KEM
    |    [Her iki taraf transcript_hash & 16B AES key türetir]  |
    |<-- key_exchange_complete (key_confirm HMAC-SHA256) -------|
    |    [key_confirm doğrulama -> SecureChannel aktif]         |
@@ -69,6 +69,15 @@ Bu doküman, projedeki tüm dosyaların görevini, mesajın baştan sona nasıl 
 - **`ecdh` ise:** İki taraf NIST P-256 üzerinde taze **ephemeral** 65 byte uncompressed nokta paylaşır, eğri üyeliğini doğrular ve `HKDF-SHA256` ile 16 byte AES-128 anahtarı türetir.
 - **`ml-kem-768` ise:** Sunucu 1184 byte FIPS 203 encapsulation key yollar; istemci 32 byte shared secret + 1088 byte ciphertext kapsüller; sunucu decapsulate eder ve ikisi de `HKDF-SHA256` ile 16 byte AES-128 anahtarı türetir. Bozuk ciphertext implicit rejection ile farklı anahtar üretir ve `key_confirm` aşamasında yakalanır.
 - **Sonuç:** Server'da Client A için `K_A`, Client B için ayrı `K_B` saklanır.
+
+#### 4 Anahtar Dağıtım Yöntemi Karşılaştırma Tablosu
+
+| Yöntem | `server_payload` | `client_payload` | Ephemeral / PFS | AES-128 Türetimi | Kuantum Dayanıklılığı |
+|---|---|---|---|---|---|
+| `rsa-oaep` | RSA-2048 SPKI PEM | 256 B sarılı anahtar | Hayır (sunucu RSA anahtarı sabit) | Client `os.urandom(16)` | Hayır (Shor algoritmasına açık) |
+| `dh-2048` | 256 B ($g^a \bmod p$) | 256 B ($g^b \bmod p$) | Evet (her bağlantıda yeni) | `HKDF-SHA256` + transcript | Hayır (Shor algoritmasına açık) |
+| `ecdh` | 65 B P-256 (`0x04\|\|X\|\|Y`) | 65 B P-256 (`0x04\|\|X\|\|Y`) | Evet (her bağlantıda yeni) | `HKDF-SHA256` + transcript | Hayır (Shor algoritmasına açık) |
+| `ml-kem-768` | 1184 B encapsulation key | 1088 B ciphertext | Evet (her bağlantıda yeni) | `HKDF-SHA256` + transcript | **Evet (FIPS 203 MLWE kafes tabanlı)** |
 
 ### Adım 4 — Mesaj ve PDF Gönderimi (`send_text` / `send_pdf`)
 1. **Metin (`text`):**
@@ -117,7 +126,38 @@ TCP sürekli bir bayt akışıdır; tek bir `recv()` çağrısı yarım mesaj ya
 
 ---
 
-## 4. Kısaca AES — Manuel Adımlar ve Kütüphaneli AES-GCM Farkı
+## 4. Electron / CLI Katman Ayrımı ve IPC Akışı (`ClientCore` + `client_bridge.py`)
+
+İstemci çekirdeği (`ClientCore`) terminal `input()`/`print()` çağrılarından tamamen ayrılmıştır. Böylece aynı çekirdeği hem CLI hem de Electron kullanabilir:
+
+```text
++--------------------+      stdin / stdout       +----------------------+      on_event()      +-------------------+
+| Electron Main      | === JSON Lines (NDJSON) => | client_bridge.py     | -------------------> | ClientCore        |
+| (veya test script) | <== yalnızca JSON satır == | (ipc_bridge.py)      | <------------------- | (silent=True)     |
++--------------------+   (loglar sadece stderr)  +----------------------+                      +-------------------+
+                                                                                                         |
+                                                                                                         v
+                                                 +--------------------+      TCP :5050      +-------------------+
+                                                 | RelayServer        | <================== | SecureChannel +   |
+                                                 | (server/relay.py)  |   [4B+JSON+Payload] | framing.py        |
+                                                 +--------------------+                     +-------------------+
+```
+
+### IPC Komut → Event Özeti (`docs/IPC_CONTRACT.md`)
+
+| Komut (`stdin`) | Ne Yapar? | Ürettiği Event(ler) (`stdout`) |
+|---|---|---|
+| `connect` | Sunucuya bağlanır, secure modda handshake yapar | `connected`, `status` |
+| `send_message` | Metin mesajı gönderir | (Karşı tarafta `message_received`), gönderende `ack` (`server_received` + `receiver_delivered`) |
+| `send_file` | PDF dosyasını chunk'lara bölüp gönderir | `file_progress`, (karşıda `file_received`), `ack` |
+| `run_benchmark` | Aktif sohbeti bozmadan izole loopback sunucuda 4 yöntem × N tekrar ölçer, `results/` içine CSV/JSON yazar | `benchmark_result` |
+| `run_aes_test` | `mehmet_aes.py` manuel AES ile `cryptography` AES çıktısını ve süresini karşılaştırır | `aes_test_result` |
+| `get_status` | Bağlantı durumu, mod, algoritma ve sunucu fingerprint bilgisini döner (gizli anahtar asla dönmez) | `status` |
+| `disconnect` | TCP oturumunu ve geçici anahtarları kapatır | `status` |
+
+---
+
+## 5. Kısaca AES — Manuel Adımlar ve Kütüphaneli AES-GCM Farkı
 
 ### Manuel AES-128 Nasıl Çalışır? (`experiments/manual_aes/`)
 AES sabit **16 byte (128 bit = 4×4 bayt matris)** bloklar üzerinde çalışır; AES-128'de **10 tur** vardır:
@@ -143,12 +183,13 @@ AES sabit **16 byte (128 bit = 4×4 bayt matris)** bloklar üzerinde çalışır
 
 ---
 
-## 5. Hızlı Çalıştırma ve Test Komutları
+## 6. Hızlı Çalıştırma ve Test Komutları
 
 ### Güvensiz Mod (Wireshark'ta açık okunan baseline)
 ```powershell
-# Terminal 1 (Server)
+# Terminal 1 (Server — script veya modül olarak ikisi de çalışır)
 python src/server/main.py --config config/server.json --mode insecure
+# veya: python -m src.server.main --config config/server.json --mode insecure
 # Terminal 2 (Client B)
 python src/clients/client-app/main.py --config config/client-b.json --mode insecure --downloads downloads-b
 # Terminal 3 (Client A)
@@ -158,25 +199,32 @@ python src/clients/client-app/main.py --config config/client-a.json --mode insec
 ### Güvenli Mod (`rsa-oaep`, `dh-2048`, `ecdh` veya `ml-kem-768`)
 ```powershell
 # Terminal 1 (Server)
-python src/server/main.py --config config/server.json --mode secure --key-exchange dh-2048
+python src/server/main.py --config config/server.json --mode secure --key-exchange ml-kem-768
 # Terminal 2 (Client B)
-python src/clients/client-app/main.py --config config/client-b.json --mode secure --key-exchange dh-2048 --downloads downloads-b
+python src/clients/client-app/main.py --config config/client-b.json --mode secure --key-exchange ml-kem-768 --downloads downloads-b
 # Terminal 3 (Client A)
-python src/clients/client-app/main.py --config config/client-a.json --mode secure --key-exchange dh-2048 --downloads downloads-a
+python src/clients/client-app/main.py --config config/client-a.json --mode secure --key-exchange ml-kem-768 --downloads downloads-a
 ```
 *PDF göndermek için Client A terminalinde:* `/file "C:\yol\ornek.pdf"` — *Çıkış için:* `/quit`
 
-### Tüm Testleri Çalıştırma
+### Electron IPC Köprüsünü Başlatma (JSON Lines stdin/stdout)
+```powershell
+python src/clients/client-app/client_bridge.py
+```
+
+### Tüm Testleri Çalıştırma (123 test)
 ```powershell
 python -m pytest -v
 ```
 
 ---
 
-## 6. Sunumda Hoca Sorarsa Hızlı Cevaplar
+## 7. Sunumda Hoca Sorarsa Hızlı Cevaplar
 
-- **"RSA/DH veriyi mi şifreliyor?"** → Hayır. RSA-2048 ve DH-2048 yalnızca 16 byte'lık **AES-128 oturum anahtarını** güvenli kurmak için kullanılır; metin ve PDF parçalarının tamamı **AES-128-GCM** ile şifrelenir.
+- **"RSA/DH/ECDH/ML-KEM veriyi mi şifreliyor?"** → Hayır. Dört yöntem de yalnızca 16 byte'lık **AES-128 oturum anahtarını** kurmak için kullanılır; metin ve PDF parçalarının tamamı **AES-128-GCM** ile şifrelenir.
 - **"Client A ile Client B aynı AES anahtarını mı kullanıyor?"** → Hayır, E2EE değildir. Client A sunucuyla $K_A$, Client B sunucuyla $K_B$ kurar. Sunucu $K_A$ ile çözer (ekrana yazar/PDF kaydeder), $K_B$ ile yeniden şifreleyip Client B'ye iletir.
+- **"Hangileri kuantuma dayanıklı ve neden?"** → `rsa-oaep`, `dh-2048` ve `ecdh` çarpanlara ayırma / ayrık logaritma problemlerine dayandığı için Shor algoritmasına karşı kırılgandır. Yalnızca **ML-KEM-768 (FIPS 203)** kafes (MLWE) tabanlı olduğu için kuantum bilgisayarlara karşı dayanıklıdır.
+- **"ML-KEM ciphertext bozulursa neden hata fırlatmadan farklı anahtar çıkıyor?"** → ML-KEM standardı gereği implicit rejection uygular; bozuk ciphertext farklı bir paylaşılan sır üretir. Biz bunu handshake sonundaki `key_confirm` HMAC doğrulamasıyla yakalayıp bağlantıyı hemen reddediyoruz.
+- **"Neden `ClientCore` ile `client_bridge.py` ayrıldı?"** → Terminal I/O (`input`/`print`) ile ağ/kripto mantığını ayırmak için. Electron `client_bridge.py` üzerinden `stdout`'ta saf JSON Lines event'leri okur; loglar `stderr`'e gider ve `run_benchmark` aktif sohbeti bozmadan izole loopback oturumda çalışır.
 - **"Wireshark'ta neden 28 byte fazla veri görünüyor?"** → AES-128-GCM her frame payload'unun başına 12 byte nonce ve sonuna 16 byte authentication tag eklediği için tam +28 byte ek yük vardır.
-- **"Sunucu kimliğini veya eski paketi taklit eden saldırganı nasıl durduruyorsunuz?"** → Sunucu hello'su Ed25519 ile imzalıdır (opsiyonel SHA-256 fingerprint pinleme); ayrıca transcript-bağlı `key_confirm` MAC, yön baytlı nonce ve monotonik artan `seq` ile replay/reflection saldırıları reddedilir.
 - **"Manuel AES çıktısı neden kütüphaneli AES-GCM çıktısıyla birebir aynı hex değil?"** → Manuel kod tek blok ECB veya PKCS#7 padding'li CBC kullanır; ağdaki kütüphaneli AES ise padding gerektirmeyen GCM modunu, 12B nonce'u ve 16B doğrulama tag'ini kullanır. Tek blok ECB modunda ise manuel AES çıktımız `cryptography` ve NIST FIPS-197 test vektörleriyle %100 birebir eşleşir.

@@ -42,6 +42,16 @@ from .key_exchange import (
     verify_key_confirmation_mac,
 )
 from .metrics import KeyExchangeMeasurementRecorder, KeyExchangeMetrics, Stopwatch
+from .ml_kem_768 import (
+    ML_KEM_768_CIPHERTEXT_BYTES,
+    ML_KEM_768_PUBLIC_KEY_BYTES,
+    ML_KEM_768_SHARED_SECRET_BYTES,
+    MlKem768ClientProvider,
+    MlKem768ServerProvider,
+    derive_mlkem_aes_128_key,
+    validate_mlkem768_ciphertext_bytes,
+    validate_mlkem768_public_bytes,
+)
 from .rsa_oaep import RSAKeyExchangeClient, RSAKeyExchangeServer
 
 __all__ = [
@@ -63,6 +73,11 @@ __all__ = [
     "GCM_TAG_SIZE_BYTES",
     "KeyExchangeMeasurementRecorder",
     "KeyExchangeMetrics",
+    "ML_KEM_768_CIPHERTEXT_BYTES",
+    "ML_KEM_768_PUBLIC_KEY_BYTES",
+    "ML_KEM_768_SHARED_SECRET_BYTES",
+    "MlKem768ClientProvider",
+    "MlKem768ServerProvider",
     "NONCE_SIZE_BYTES",
     "RSAKeyExchangeClient",
     "RSAKeyExchangeServer",
@@ -80,10 +95,13 @@ __all__ = [
     "derive_dh_aes_128_key",
     "derive_ecdh_aes_128_key",
     "derive_key_confirmation_mac",
+    "derive_mlkem_aes_128_key",
     "verify_key_confirmation_mac",
     "verify_server_hello",
     "validate_dh_public_bytes",
     "validate_ecdh_p256_public_bytes",
+    "validate_mlkem768_ciphertext_bytes",
+    "validate_mlkem768_public_bytes",
 ]
 
 

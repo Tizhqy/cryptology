@@ -3,11 +3,11 @@ name = "cryptology-security-lab"
 version = "0.1.0"
 description = "Educational secure communication and cryptology laboratory"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["cryptography>=50.0.2"]
 
 [project.optional-dependencies]
 test = ["pytest>=8.0"]
-experiments = ["cryptography>=42.0.0"]
+experiments = ["cryptography>=50.0.2"]
 
 [tool.pytest.ini_options]
 pythonpath = [".", "src"]

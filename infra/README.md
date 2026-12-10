@@ -1,12 +1,9 @@
-# Infrastructure
+# Infrastructure & Deployment
 
-Planlanan altyapi:
+Bu klasör AWS EC2 Ubuntu 24.04 uzak sunucu kurulumu ve servis yönetimi dosyalarını içerir:
 
-- Docker Compose ile server ve client servisleri
-- Lab-only development CA ve TLS sertifikalari
-- Burp proxy ayarlari
-- Opsiyonel metrics/log/trace servisleri
+- `cryptology.service`: `systemd` servis birimi (`/opt/cryptology` üzerinde `src/server/main.py` sunucusunu `--non-interactive` modda başlatır, `/etc/default/cryptology` üzerinden mod ve algoritma seçer).
+- `deploy.sh`: İlk EC2 kurulum betiği (`python3-venv` kurulumu, `.venv` oluşturma, `requirements.txt` yükleme ve `cryptology.service` etkinleştirme).
+- `update_server.sh`: Hızlı güncelleme ve sağlık doğrulama betiği (`git pull --ff-only`, bağımlılık senkronizasyonu, `systemctl restart` ve `ss -lntp` port `5050` kontrolü).
 
-Ilk calisma Docker'siz local Python runtime ile yapilir. Iki client ayni bilgisayarda iki process veya farkli bilgisayarlarda ayni config semasi ile calisabilir. Docker Compose daha sonra dependency ve network tekrar edilebilirligi icin eklenir; Wireshark'in host trafigini gormesi ayri test edilir.
-
-Gercek private key dosyalari commit edilmez. Gelistirme sertifikalari script ile uretilir veya acikca lab-only olarak yonetilir.
+> **Güvenlik Kuralı**: Gerçek `.pem` / `.key` özel anahtarları, kişisel IP listeleri ve trafik kayıtları (`.pcapng`) asla repoya commit edilmez. Ayrıntılı kurulum ve `/32` Security Group kuralları için [docs/SETUP_AWS.md](../docs/SETUP_AWS.md) rehberine bakın.

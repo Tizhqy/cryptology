@@ -65,8 +65,29 @@ In Client A, type text and press Enter, or send a PDF with:
 ```
 Type `/quit` to disconnect cleanly.
 
-## 4. Two-Computer / AWS Setup
+## 4. Two-Computer / AWS Setup & Automated Smoke Verification
 
-1. On the server host (second PC or AWS EC2), ensure TCP port `5050` is open in Windows Defender Firewall / AWS Security Group.
-2. On Client A and Client B, set `"server_host"` in `config/client-a.json` and `config/client-b.json` (or local copies) to the server's LAN or public IP.
-3. Run Client A and Client B pointing at the remote server IP.
+1. On the server host (second PC or AWS EC2), ensure TCP port `5050` is restricted to client `/32` IPs in Windows Defender Firewall / AWS Security Group.
+2. Verify TCP reachability from PowerShell:
+```powershell
+Test-NetConnection -ComputerName SERVER_IP -Port 5050
+```
+3. Run the automated two-client (`client-a` <-> `client-b`) text + multi-chunk PDF SHA-256 smoke test against the deployed server:
+```powershell
+# Insecure baseline verification (synthetic data only; requires explicit allow flag on non-loopback IP):
+python scripts/verify_remote_server.py --host SERVER_IP --port 5050 --mode insecure --allow-remote-insecure
+
+# Secure mode verification (e.g., ml-kem-768 or rsa-oaep):
+python scripts/verify_remote_server.py --host SERVER_IP --port 5050 --mode secure --key-exchange ml-kem-768
+```
+4. For manual interactive CLI sessions on two separate workstations, set `"server_host"` in `config/client-a.json` and `config/client-b.json` (or local copies) to `SERVER_IP` and run Client A and Client B.
+
+## 5. Electron Desktop UI (Mock & Contract Tests)
+
+From `desktop/electron`:
+```powershell
+cd desktop/electron
+npm test
+npm install
+npm run dev
+```

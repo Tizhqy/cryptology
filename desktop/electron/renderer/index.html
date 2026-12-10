@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;"
+  />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cryptology Messenger</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar: Telegram-like Conversation List -->
+    <aside class="sidebar" aria-label="Konuşma Listesi">
+      <header class="sidebar-header">
+        <button
+          type="button"
+          id="btn-open-settings"
+          class="icon-button"
+          title="Bağlantı Ayarları"
+          aria-label="Bağlantı Ayarları"
+        >
+          &#9776;
+        </button>
+        <div class="search-wrapper">
+          <input
+            type="search"
+            id="conversation-search"
+            class="search-input"
+            placeholder="Konuşmalarda ara..."
+            autocomplete="off"
+          />
+        </div>
+      </header>
+
+      <div id="sidebar-connection-bar" class="connection-banner status-disconnected">
+        <span id="connection-dot" class="status-dot"></span>
+        <div class="connection-banner-text">
+          <strong id="connection-identity">client-a</strong>
+          <span id="connection-summary">Bağlı değil · Ayarları yapılandırın</span>
+        </div>
+      </div>
+
+      <ul id="conversation-list" class="conversation-list" role="listbox">
+        <!-- Populated dynamically by renderer/app.js (with static fallback preview) -->
+        <li class="conversation-item active" data-chat-id="peer">
+          <div class="avatar avatar-peer">CB</div>
+          <div class="conversation-meta">
+            <div class="conversation-top-row">
+              <span class="conversation-title">Client B</span>
+              <span class="conversation-time">22:15</span>
+            </div>
+            <div class="conversation-bottom-row">
+              <span class="conversation-preview">Uçtan uca oturum hazır, mesaj bekliyor...</span>
+            </div>
+          </div>
+        </li>
+      </ul>
+
+      <footer class="sidebar-footer">
+        <span class="mock-toolbar-label">Mock Olay Simülatörü</span>
+        <div class="mock-toolbar-actions">
+          <button type="button" id="btn-mock-incoming-msg" class="chip-button">
+            + Gelen Mesaj
+          </button>
+          <button type="button" id="btn-mock-incoming-pdf" class="chip-button">
+            + Gelen PDF
+          </button>
+        </div>
+      </footer>
+    </aside>
+
+    <!-- Right Pane: Telegram-like Chat Timeline -->
+    <main class="chat-pane" aria-label="Sohbet Ekranı">
+      <header class="chat-header">
+        <div class="chat-peer-info">
+          <div id="active-chat-avatar" class="avatar avatar-peer">CB</div>
+          <div class="chat-peer-text">
+            <h1 id="active-chat-title" class="chat-peer-title">Client B</h1>
+            <p id="active-chat-subtitle" class="chat-peer-subtitle">
+              Relay üzerinden eşleşmeye hazır
+            </p>
+          </div>
+        </div>
+
+        <div class="chat-header-actions">
+          <span id="chat-security-badge" class="security-pill pill-neutral">
+            Oturum Bekleniyor
+          </span>
+          <button type="button" id="btn-header-settings" class="secondary-button">
+            Bağlantı Ayarları
+          </button>
+        </div>
+      </header>
+
+      <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
+
+      <section id="chat-messages" class="chat-messages" aria-live="polite">
+        <div class="date-divider"><span>Bugün</span></div>
+      </section>
+
+      <form id="chat-composer-form" class="chat-composer" autocomplete="off">
+        <button
+          type="button"
+          id="btn-attach-pdf"
+          class="icon-button attach-button"
+          title="PDF Dosyası Gönder"
+          aria-label="PDF Dosyası Gönder"
+        >
+          &#128206;
+        </button>
+        <input
+          type="text"
+          id="message-input"
+          class="composer-input"
+          placeholder="Mesaj yazın..."
+          maxlength="4096"
+        />
+        <button type="submit" id="btn-send-message" class="primary-button send-button">
+          Gönder
+        </button>
+      </form>
+    </main>
+  </div>
+
+  <!-- Connection Settings Modal (Opens on initial launch or when settings clicked) -->
+  <div id="settings-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card">
+      <header class="modal-header">
+        <div>
+          <h2 id="settings-modal-title">Bağlantı Ayarları</h2>
+          <p class="modal-subtitle">
+            Mod veya algoritma değiştirildiğinde aktif oturum güvenli şekilde yeniden kurulur.
+          </p>
+        </div>
+        <button type="button" id="btn-close-settings" class="icon-button" aria-label="Kapat">
+          &#10005;
+        </button>
+      </header>
+
+      <form id="connection-settings-form" class="settings-form">
+        <div class="form-row-two">
+          <label class="form-field">
+            <span>Sunucu IP / Host</span>
+            <input type="text" id="input-host" value="127.0.0.1" required />
+          </label>
+          <label class="form-field">
+            <span>TCP Port</span>
+            <input type="number" id="input-port" value="5050" min="1" max="65535" required />
+          </label>
+        </div>
+
+        <div class="form-row-two">
+          <label class="form-field">
+            <span>İstemci Kimliği</span>
+            <select id="select-client-id">
+              <option value="client-a" selected>Client A (client-a)</option>
+              <option value="client-b">Client B (client-b)</option>
+            </select>
+          </label>
+          <label class="form-field">
+            <span>Çalışma Modu</span>
+            <select id="select-mode">
+              <option value="secure" selected>Güvenli (AES-128-GCM)</option>
+              <option value="insecure">Güvensiz (Plaintext Lab)</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="form-field">
+          <span>Anahtar Değişimi Algoritması</span>
+          <select id="select-algorithm">
+            <option value="ml-kem-768" selected>ML-KEM-768 (Post-Quantum FIPS 203)</option>
+            <option value="ecdh">ECDH (NIST P-256)</option>
+            <option value="dh-2048">DH-2048 (RFC 3526 Group 14)</option>
+            <option value="rsa-oaep">RSA-2048 OAEP (SHA-256)</option>
+          </select>
+        </label>
+
+        <label class="form-field">
+          <span>Sunucu Ed25519 Parmak İzi (Opsiyonel 64-hex SHA-256)</span>
+          <input
+            type="text"
+            id="input-fingerprint"
+            placeholder="Boş bırakılırsa TOFU doğrulaması kullanılır"
+            spellcheck="false"
+          />
+        </label>
+
+        <div class="modal-actions">
+          <button type="button" id="btn-disconnect" class="danger-button">
+            Bağlantıyı Kes
+          </button>
+          <div class="modal-actions-right">
+            <button type="submit" id="btn-save-connect" class="primary-button">
+              Bağlan / Güncelle
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

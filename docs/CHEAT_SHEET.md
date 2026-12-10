@@ -10,7 +10,9 @@ Bu doküman, projedeki tüm dosyaların görevini, mesajın baştan sona nasıl 
 |---|---|---|
 | **Giriş Noktası (Server)** | `src/server/main.py` | `config/server.json` okur, `RelayServer` başlatır, güvenli modda Ed25519 fingerprint basar (`--non-interactive` ile systemd uyumlu). |
 | **Sunucu Relay & Hub** | `src/server/relay.py` | İstemcileri kaydeder (`client-a`, `client-b`), handshake yürütür, gelen veriyi çözer/yazar/kaydeder ve alıcının anahtarıyla yeniden şifreleyip iletir. |
-| **Giriş Noktası (Client)** | `src/clients/client-app/main.py` | Sunucuya bağlanır, handshake yapar, metin ve parçalı PDF gönderir/alır, `delivery_ack` yollar. |
+| **Giriş Noktası (Client CLI)** | `src/clients/client-app/main.py` | Terminal CLI sarmalayıcısı (`ClientCore` kullanır). |
+| **Client Core (Soyutlanmış)** | `src/clients/client-app/application/client_core.py` | Terminal I/O'dan bağımsız `ClientCore`; `connected`, `message_received`, `file_progress`, `file_received`, `ack`, `error` event'leri üretir. |
+| **Electron IPC Köprüsü** | `src/clients/client-app/client_bridge.py` & `gui-bridge/ipc_bridge.py` | stdin/stdout JSON Lines (`connect`, `send_message`, `send_file`, `run_benchmark`, `run_aes_test`, `get_status`, `disconnect`). |
 | **TCP Paketleme (Framing)** | `src/shared/protocol/framing.py` | TCP byte akışını `[4B uzunluk + JSON header + binary payload]` çerçevelerine böler ve birleştirir. |
 | **Handshake Sözleşmesi** | `src/shared/protocol/handshake.py` | `register`, `server_public_key`, `key_exchange`, `key_exchange_complete` başlıkları ve wire-byte sayacı. |
 | **AES-128-GCM Taşıma** | `src/shared/crypto/aes_gcm.py` | `SecureChannel`: yön baytlı 12B nonce, AAD bağlama, monotonik `seq` replay koruması ve şifreleme/çözme. |
@@ -18,6 +20,8 @@ Bu doküman, projedeki tüm dosyaların görevini, mesajın baştan sona nasıl 
 | **Ortak Anahtar Değişimi** | `src/shared/crypto/key_exchange.py` | Ortak provider arayüzü (`ServerKeyExchangeProvider` / `ClientKeyExchangeProvider`), transcript hash ve `key_confirm` MAC. |
 | **RSA-2048 OAEP** | `src/shared/crypto/rsa_oaep.py` | İstemcinin ürettiği 16B AES anahtarını sunucunun RSA-2048 açık anahtarıyla sarar/açar. |
 | **DH-2048 (Group 14)** | `src/shared/crypto/dh_2048.py` | RFC 3526 Group 14 ephemeral DH, $2 \le y \le p-2$ & $y^q \equiv 1 \pmod p$ alt-grup kontrolü + HKDF-SHA256. |
+| **ECDH (P-256)** | `src/shared/crypto/ecdh_p256.py` | NIST P-256 ephemeral ECDH, 65B uncompressed point doğrulaması + HKDF-SHA256. |
+| **ML-KEM-768 (FIPS 203)** | `src/shared/crypto/ml_kem_768.py` | Kuantum dayanıklı KEM: 1184B açık anahtar + 1088B ciphertext (`cryptography>=50.0.2`) + HKDF-SHA256. |
 | **Ölçüm & Benchmark** | `src/shared/crypto/metrics.py` | `Stopwatch`, `KeyExchangeMetrics`, `KeyExchangeMeasurementRecorder` (ms ve wire-byte JSON/CSV export). |
 | **Manuel AES (Kütüphanesiz)** | `experiments/manual_aes/mehmet_aes.py`, `yusuf_aes.py` | S-Box, GF(2⁸), ShiftRows, MixColumns, KeyExpansion ile elle yazılmış AES + NIST testleri (`MANUEL_AES_RAPORU.md`). |
 | **Ayarlar & AWS Altyapı** | `config/*.json`, `infra/cryptology.service`, `infra/deploy.sh` | Port/IP/chunk ayarları ve AWS Ubuntu EC2 systemd servis kurulumu. |
@@ -40,7 +44,7 @@ Bu doküman, projedeki tüm dosyaların görevini, mesajın baştan sona nasıl 
 1. `config/server.json` dosyasından `bind_host` (`0.0.0.0`), `bind_port` (`5050`), `max_file_size_bytes` ve `chunk_size_bytes` okunur.
 2. `--mode secure` ise:
    - Sunucu bir **Ed25519 kimlik anahtarı** (`ServerIdentity`) oluşturur ve SHA-256 fingerprint'ini ekrana yazar.
-   - Seçilen `--key-exchange` yöntemine göre (`rsa-oaep` veya `dh-2048`) provider hazırlanır.
+   - Seçilen `--key-exchange` yöntemine göre (`rsa-oaep`, `dh-2048`, `ecdh` veya `ml-kem-768`) provider hazırlanır.
 3. TCP soketi dinlemeye başlar; bağlanan her istemci ayrı thread'de `_handle_connection()` ile karşılanır.
 
 ### Adım 2 — İstemci Bağlantısı ve Kayıt (`Client.connect()`)
@@ -61,7 +65,9 @@ Bu doküman, projedeki tüm dosyaların görevini, mesajın baştan sona nasıl 
    |    [key_confirm doğrulama -> SecureChannel aktif]         |
 ```
 - **`rsa-oaep` ise:** İstemci rastgele 16 byte AES-128 anahtarı üretir (`os.urandom(16)`), sunucunun RSA-2048 açık anahtarıyla OAEP (SHA-256) sarıp yollar; sunucu özel anahtarıyla açar.
-- **`dh-2048` ise:** İki taraf da RFC 3526 Group 14 üzerinde taze **ephemeral** anahtar çifti üretir, 256 byte açık değerlerini paylaşır, karşı değerin $2 \le y \le p-2$ ve $y^q \equiv 1 \pmod p$ şartını doğrulayıp `HKDF-SHA256(shared_secret, salt=transcript_hash)` ile 16 byte AES-128 anahtarı türetir.
+- **`dh-2048` ise:** İki taraf da RFC 3526 Group 14 üzerinde taze **ephemeral** anahtar çifti üretir, 256 byte açık değerlerini paylaşır, karşı değerin $2 \le y \le p-2$ ve $y^q \equiv 1 \pmod p$ şartını doğrulayıp `HKDF-SHA256` ile 16 byte AES-128 anahtarı türetir.
+- **`ecdh` ise:** İki taraf NIST P-256 üzerinde taze **ephemeral** 65 byte uncompressed nokta paylaşır, eğri üyeliğini doğrular ve `HKDF-SHA256` ile 16 byte AES-128 anahtarı türetir.
+- **`ml-kem-768` ise:** Sunucu 1184 byte FIPS 203 encapsulation key yollar; istemci 32 byte shared secret + 1088 byte ciphertext kapsüller; sunucu decapsulate eder ve ikisi de `HKDF-SHA256` ile 16 byte AES-128 anahtarı türetir. Bozuk ciphertext implicit rejection ile farklı anahtar üretir ve `key_confirm` aşamasında yakalanır.
 - **Sonuç:** Server'da Client A için `K_A`, Client B için ayrı `K_B` saklanır.
 
 ### Adım 4 — Mesaj ve PDF Gönderimi (`send_text` / `send_pdf`)
@@ -149,7 +155,7 @@ python src/clients/client-app/main.py --config config/client-b.json --mode insec
 python src/clients/client-app/main.py --config config/client-a.json --mode insecure --downloads downloads-a
 ```
 
-### Güvenli Mod (`rsa-oaep` veya `dh-2048`)
+### Güvenli Mod (`rsa-oaep`, `dh-2048`, `ecdh` veya `ml-kem-768`)
 ```powershell
 # Terminal 1 (Server)
 python src/server/main.py --config config/server.json --mode secure --key-exchange dh-2048

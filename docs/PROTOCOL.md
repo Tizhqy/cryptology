@@ -65,8 +65,8 @@ Client                                                    Server
 |---|---|---|---|---|
 | `rsa-oaep` | RSA-2048 OAEP (SHA-256 / MGF1-SHA256) | Server RSA-2048 SPKI PEM | 256 B RSA-OAEP wrapped 16 B key | Client generates `os.urandom(16)` |
 | `dh-2048` | RFC 3526 Group 14 (2048-bit MODP), ephemeral keys | 256 B big-endian $g^a \bmod p$ | 256 B big-endian $g^b \bmod p$ | `HKDF-SHA256(shared_secret, salt=transcript_hash, info="cryptology-v1-dh-2048-aes-128-key", len=16)` |
-| `ecdh` *(Day 5)* | ECDH P-256, ephemeral keys | P-256 uncompressed/SPKI pubkey | P-256 uncompressed/SPKI pubkey | `HKDF-SHA256(..., len=16)` |
-| `ml-kem-768` *(Day 6–7)* | FIPS 203 ML-KEM-768 | 1184 B encapsulation key | 1088 B ciphertext | `HKDF-SHA256(..., len=16)` |
+| `ecdh` | ECDH NIST P-256 (`SECP256R1`), ephemeral keys | 65 B X9.62 uncompressed point (`0x04 \|\| X \|\| Y`) | 65 B X9.62 uncompressed point (`0x04 \|\| X \|\| Y`) | `HKDF-SHA256(shared_secret, salt=transcript_hash, info="cryptology-v1-ecdh-p256-aes-128-key", len=16)` |
+| `ml-kem-768` | FIPS 203 ML-KEM-768 (`cryptography>=50.0.2`) | 1184 B raw encapsulation key | 1088 B ML-KEM ciphertext | `HKDF-SHA256(shared_secret, salt=transcript_hash, info="cryptology-v1-ml-kem-768-aes-128-key", len=16)` |
 
 ### DH-2048 Public Key Validation
 Before `exchange()`, both peers parse the 256-byte big-endian integer $y$ and verify:

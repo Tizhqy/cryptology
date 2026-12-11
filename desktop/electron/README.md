@@ -1,21 +1,24 @@
 # Electron Desktop Adapter
 
-Electron arayuzu ilk core uygulama degildir. Once Python CLI ve use-case'ler dogrulanir; sonra bu klasor ayni fonksiyonlari masaustu arayuzunden cagirmak icin kullanilir.
+Telegram Desktop benzeri güvenli mesajlaşma arayüzü ve `docs/IPC_CONTRACT.md` uyumlu JSON Lines IPC kabuğu.
 
-## UI siniri
+## Mimari ve Güvenlik Sınırı
 
-- Renderer: HTML/CSS/JavaScript ile form, mesaj listesi, progress ve measurement table.
-- Main process: IPC, config secimi ve local Python bridge.
-- Python core: TCP, AES, key exchange, PDF chunking ve audit.
+- **`main/`**: Sertleştirilmiş `BrowserWindow` (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`), native PDF dosya seçici (`dialog.showOpenDialog`) ve arka uç köprü yönlendiricisi (`mock-bridge.js`, ilerleyen adımda Python `client_bridge.py` `spawn` adaptörü).
+- **`preload/preload.js`**: Ham `ipcRenderer` nesnesini dışarı açmadan yalnızca izinli `window.cryptologyBridge` çağrılarını sunar.
+- **`shared/ipc-contract.js`**: Tüm komutları şemaya göre doğrular ve özel anahtar / PEM sızıntılarını (`session_key`, `private_key`, `-----BEGIN ... PRIVATE KEY-----`) reddeder/maskeler.
+- **`renderer/`**: Telegram benzeri sol konuşma listesi, sağ sohbet zaman çizelgesi, çift kademeli teslim tıkları (`✓` / `✓✓`) ve ilk açılış / yeniden bağlanma (reconnect) destekli Bağlantı Ayarları penceresi. **Renderer katmanında hiçbir AES, RSA, DH, ECDH, ML-KEM veya TCP socket kodu bulunmaz.**
+- **`tests/`**: `node --test` ile çalışan IPC şema, güvenlik politikası, mock event motoru ve renderer state testleri.
 
-Electron renderer icinde AES, RSA veya socket kodu yazilmaz. GUI butonu yalnizca bir use-case komutu gonderir:
+## Çalıştırma ve Testler
 
-```text
-Send text button -> IPC -> client application -> TCP server
-Select PDF      -> IPC -> client application -> chunk transfer
-Mode/key method  -> config command -> validated settings
+```powershell
+cd desktop/electron
+
+# Birim ve kontrat testlerini çalıştır (harici paket kurulumu gerektirmez):
+npm test
+
+# Electron masaüstü arayüzünü mock event akışıyla başlat:
+npm install
+npm run dev
 ```
-
-## En dusuk yuklu entegrasyon
-
-Ilk Electron denemesinde main process, Python client'i local process olarak baslatip stdin/stdout veya local IPC ile konusabilir. Daha sonra gerekirse local HTTP bridge'e gecilebilir. Bu karar Python core tamamlandiktan sonra verilecek.

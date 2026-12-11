@@ -59,7 +59,7 @@
         </li>
       </ul>
 
-      <footer class="sidebar-footer">
+      <footer id="mock-simulator-footer" class="sidebar-footer">
         <span class="mock-toolbar-label">Mock Olay Simülatörü</span>
         <div class="mock-toolbar-actions">
           <button type="button" id="btn-mock-incoming-msg" class="chip-button">
@@ -151,6 +151,14 @@
       </header>
 
       <form id="connection-settings-form" class="settings-form">
+        <label class="form-field">
+          <span>Arka Uç IPC Köprüsü</span>
+          <select id="select-backend">
+            <option value="python">Canlı Python Core (client_bridge.py · JSON Lines)</option>
+            <option value="mock">Mock Simülatör (Çevrimdışı Arayüz Testi)</option>
+          </select>
+        </label>
+
         <div class="form-row-two">
           <label class="form-field">
             <span>Sunucu IP / Host</span>

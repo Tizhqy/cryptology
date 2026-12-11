@@ -10,9 +10,15 @@ const {
   createEventEnvelope,
   validateCommandEnvelope,
 } = require("../shared/ipc-contract");
+const { MockIpcBridge } = require("./mock-bridge");
+const { PythonIpcBridge } = require("./python-bridge");
 const { getHardenedWebPreferences } = require("./window-security");
 
+const isMockLaunch =
+  process.argv.includes("--mock") || process.env.CRYPTOLOGY_MOCK === "1";
+
 let mainWindow = null;
+let activeBackendMode = isMockLaunch ? "mock" : "python";
 let activeAdapter = null;
 
 function resolveRendererEntry() {
@@ -29,42 +35,61 @@ function emitToRenderer(eventEnvelope) {
   }
 }
 
+function createAdapterForMode(mode) {
+  if (mode === "mock") {
+    return new MockIpcBridge({ onEvent: emitToRenderer });
+  }
+  return new PythonIpcBridge({
+    onEvent: emitToRenderer,
+    onStderr: (line) => {
+      process.stderr.write(`${line}\n`);
+    },
+  });
+}
+
 function resolveBackendAdapter() {
-  if (activeAdapter) {
-    return activeAdapter;
+  if (!activeAdapter) {
+    activeAdapter = createAdapterForMode(activeBackendMode);
   }
-  const mockModulePath = path.join(__dirname, "mock-bridge.js");
-  if (fs.existsSync(mockModulePath)) {
-    const { MockIpcBridge } = require("./mock-bridge");
-    activeAdapter = new MockIpcBridge({ onEvent: emitToRenderer });
-    return activeAdapter;
-  }
-  activeAdapter = {
-    handleCommand(envelope) {
-      emitToRenderer(
-        createEventEnvelope(
-          IPC_EVENTS.STATUS,
-          {
-            connected: false,
-            client_id: null,
-            mode: null,
-            algorithm: null,
-            server_fingerprint: null,
-            session_established: false,
-          },
-          envelope.id
-        )
-      );
-      return { accepted: true, mode: "stub" };
-    },
-    triggerScenario() {
-      return { triggered: false, reason: "Mock bridge module not loaded yet." };
-    },
-  };
   return activeAdapter;
 }
 
+function disposeActiveAdapter() {
+  if (activeAdapter && typeof activeAdapter.dispose === "function") {
+    activeAdapter.dispose();
+  }
+  activeAdapter = null;
+}
+
+function switchBackendMode(requestedMode) {
+  const nextMode = requestedMode === "mock" ? "mock" : "python";
+  if (nextMode !== activeBackendMode || !activeAdapter) {
+    disposeActiveAdapter();
+    activeBackendMode = nextMode;
+    activeAdapter = createAdapterForMode(activeBackendMode);
+    emitToRenderer(
+      createEventEnvelope(IPC_EVENTS.STATUS, {
+        connected: false,
+        client_id: null,
+        mode: null,
+        algorithm: null,
+        server_fingerprint: null,
+        session_established: false,
+      })
+    );
+  }
+  return { backendMode: activeBackendMode };
+}
+
 function registerIpcHandlers() {
+  ipcMain.handle(ELECTRON_CHANNELS.BACKEND_INFO, async () => {
+    return { backendMode: activeBackendMode };
+  });
+
+  ipcMain.handle(ELECTRON_CHANNELS.SWITCH_BACKEND, async (_event, request = {}) => {
+    return switchBackendMode(request.backendMode);
+  });
+
   ipcMain.handle(ELECTRON_CHANNELS.COMMAND, async (_event, rawEnvelope) => {
     try {
       const validated = validateCommandEnvelope(rawEnvelope);
@@ -120,7 +145,10 @@ function registerIpcHandlers() {
     if (typeof adapter.triggerScenario === "function") {
       return adapter.triggerScenario(request.scenario, request.options || {});
     }
-    return { triggered: false };
+    return {
+      triggered: false,
+      reason: "Mock scenarios are disabled while connected to the live Python bridge.",
+    };
   });
 }
 
@@ -156,7 +184,12 @@ app.whenReady().then(() => {
   });
 });
 
+app.on("before-quit", () => {
+  disposeActiveAdapter();
+});
+
 app.on("window-all-closed", () => {
+  disposeActiveAdapter();
   if (process.platform !== "darwin") {
     app.quit();
   }

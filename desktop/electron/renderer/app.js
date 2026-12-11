@@ -17,6 +17,7 @@
 
   const bridge = window.cryptologyBridge || createBrowserPreviewShim();
   let uiCmdSeq = 1;
+  let activeBackendMode = "mock";
 
   const els = {
     conversationList: document.getElementById("conversation-list"),
@@ -40,11 +41,13 @@
     btnHeaderSettings: document.getElementById("btn-header-settings"),
     btnCloseSettings: document.getElementById("btn-close-settings"),
     btnDisconnect: document.getElementById("btn-disconnect"),
+    mockSimulatorFooter: document.getElementById("mock-simulator-footer"),
     btnMockIncomingMsg: document.getElementById("btn-mock-incoming-msg"),
     btnMockIncomingPdf: document.getElementById("btn-mock-incoming-pdf"),
     btnMockError: document.getElementById("btn-mock-error"),
     settingsModal: document.getElementById("settings-modal"),
     settingsForm: document.getElementById("connection-settings-form"),
+    selectBackend: document.getElementById("select-backend"),
     inputHost: document.getElementById("input-host"),
     inputPort: document.getElementById("input-port"),
     selectClientId: document.getElementById("select-client-id"),
@@ -164,8 +167,21 @@
     els.selectAlgorithm.disabled = isInsecure;
   }
 
+  function syncBackendToolbarVisibility() {
+    if (els.mockSimulatorFooter) {
+      if (activeBackendMode === "mock") {
+        els.mockSimulatorFooter.classList.remove("hidden");
+      } else {
+        els.mockSimulatorFooter.classList.add("hidden");
+      }
+    }
+  }
+
   function openSettingsModal() {
     const { settings } = store.getState();
+    if (els.selectBackend) {
+      els.selectBackend.value = activeBackendMode;
+    }
     els.inputHost.value = settings.host;
     els.inputPort.value = String(settings.port);
     els.selectClientId.value = settings.client_id;
@@ -448,6 +464,16 @@
   els.settingsForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     store.clearError();
+
+    const requestedBackend = els.selectBackend ? els.selectBackend.value : activeBackendMode;
+    let backendChanged = false;
+    if (requestedBackend !== activeBackendMode && typeof bridge.switchBackend === "function") {
+      const switched = await bridge.switchBackend(requestedBackend);
+      activeBackendMode = switched.backendMode || requestedBackend;
+      backendChanged = true;
+      syncBackendToolbarVisibility();
+    }
+
     const candidate = {
       host: els.inputHost.value,
       port: Number(els.inputPort.value),
@@ -458,7 +484,7 @@
     };
 
     const { settings, needsReconnect } = store.prepareSettingsUpdate(candidate);
-    if (needsReconnect) {
+    if (needsReconnect && !backendChanged) {
       await bridge.disconnect();
     }
 
@@ -563,6 +589,24 @@
     });
   });
 
+  async function initBackendMode() {
+    if (typeof bridge.getBackendInfo === "function") {
+      try {
+        const info = await bridge.getBackendInfo();
+        if (info && info.backendMode) {
+          activeBackendMode = info.backendMode;
+        }
+      } catch (_err) {
+        activeBackendMode = "mock";
+      }
+    }
+    if (els.selectBackend) {
+      els.selectBackend.value = activeBackendMode;
+    }
+    syncBackendToolbarVisibility();
+  }
+
   syncModeSelectState();
+  initBackendMode();
   renderAll();
 })();

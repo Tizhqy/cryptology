@@ -33,6 +33,8 @@ const ELECTRON_CHANNELS = Object.freeze({
   PICK_PDF: "cryptology:pick-pdf",
   REVEAL_FILE: "cryptology:reveal-file",
   MOCK_SCENARIO: "cryptology:mock-scenario",
+  BACKEND_INFO: "cryptology:backend-info",
+  SWITCH_BACKEND: "cryptology:switch-backend",
 });
 
 const SECURITY_MODES = Object.freeze(["insecure", "secure"]);

@@ -63,10 +63,13 @@
         <span class="mock-toolbar-label">Mock Olay Simülatörü</span>
         <div class="mock-toolbar-actions">
           <button type="button" id="btn-mock-incoming-msg" class="chip-button">
-            + Gelen Mesaj
+            + Mesaj
           </button>
           <button type="button" id="btn-mock-incoming-pdf" class="chip-button">
-            + Gelen PDF
+            + PDF
+          </button>
+          <button type="button" id="btn-mock-error" class="chip-button chip-warn" title="Bağlantı kopması simüle et">
+            Kopma
           </button>
         </div>
       </footer>
@@ -100,6 +103,13 @@
       <section id="chat-messages" class="chat-messages" aria-live="polite">
         <div class="date-divider"><span>Bugün</span></div>
       </section>
+
+      <div id="offline-notice-bar" class="offline-notice-bar">
+        <span>Çevrimdışı moddasınız — Mesaj veya PDF göndermek için sunucuya bağlanın.</span>
+        <button type="button" id="btn-offline-connect" class="secondary-button">
+          Şimdi Bağlan
+        </button>
+      </div>
 
       <form id="chat-composer-form" class="chat-composer" autocomplete="off">
         <button

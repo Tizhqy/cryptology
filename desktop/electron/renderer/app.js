@@ -15,8 +15,8 @@
     algorithm: "ml-kem-768",
   });
 
-  // Fallback browser-only mock shim if index.html is previewed outside Electron
   const bridge = window.cryptologyBridge || createBrowserPreviewShim();
+  let uiCmdSeq = 1;
 
   const els = {
     conversationList: document.getElementById("conversation-list"),
@@ -30,8 +30,11 @@
     securityBadge: document.getElementById("chat-security-badge"),
     toastBanner: document.getElementById("toast-banner"),
     chatMessages: document.getElementById("chat-messages"),
+    offlineNoticeBar: document.getElementById("offline-notice-bar"),
+    btnOfflineConnect: document.getElementById("btn-offline-connect"),
     composerForm: document.getElementById("chat-composer-form"),
     messageInput: document.getElementById("message-input"),
+    btnSendMessage: document.getElementById("btn-send-message"),
     btnAttachPdf: document.getElementById("btn-attach-pdf"),
     btnOpenSettings: document.getElementById("btn-open-settings"),
     btnHeaderSettings: document.getElementById("btn-header-settings"),
@@ -39,6 +42,7 @@
     btnDisconnect: document.getElementById("btn-disconnect"),
     btnMockIncomingMsg: document.getElementById("btn-mock-incoming-msg"),
     btnMockIncomingPdf: document.getElementById("btn-mock-incoming-pdf"),
+    btnMockError: document.getElementById("btn-mock-error"),
     settingsModal: document.getElementById("settings-modal"),
     settingsForm: document.getElementById("connection-settings-form"),
     inputHost: document.getElementById("input-host"),
@@ -53,11 +57,29 @@
     const listeners = new Set();
     let connected = false;
     let activeCfg = null;
-    const emit = (event, payload) => {
-      const env = { event, timestamp_utc: new Date().toISOString(), payload };
+    const emit = (event, payload, commandId) => {
+      const env = {
+        event,
+        timestamp_utc: new Date().toISOString(),
+        payload,
+        ...(commandId ? { command_id: commandId } : {}),
+      };
       listeners.forEach((fn) => fn(env));
     };
     return {
+      async sendCommand(command, payload = {}, id = `shim-${Date.now()}`) {
+        if (command === "send_message") {
+          if (!connected) {
+            emit("error", { code: "NOT_CONNECTED", detail: "Önce sunucuya bağlanın." }, id);
+            return { accepted: false };
+          }
+          const msgId = `preview-${Date.now()}`;
+          setTimeout(() => emit("ack", { message_id: msgId, ack_stage: "server_received" }), 40);
+          setTimeout(() => emit("ack", { message_id: msgId, ack_stage: "receiver_delivered" }), 140);
+          return { accepted: true, message_id: msgId };
+        }
+        return { accepted: true };
+      },
       async connect(opts) {
         connected = true;
         activeCfg = opts;
@@ -82,18 +104,12 @@
       },
       async disconnect() {
         connected = false;
-        emit("status", { connected: false, client_id: activeCfg?.client_id || null, session_established: false });
+        emit("status", {
+          connected: false,
+          client_id: activeCfg?.client_id || null,
+          session_established: false,
+        });
         return { accepted: true };
-      },
-      async sendMessage(text) {
-        if (!connected) {
-          emit("error", { code: "NOT_CONNECTED", detail: "Önce sunucuya bağlanın." });
-          return { accepted: false };
-        }
-        const id = `preview-${Date.now()}`;
-        setTimeout(() => emit("ack", { message_id: id, ack_stage: "server_received" }), 40);
-        setTimeout(() => emit("ack", { message_id: id, ack_stage: "receiver_delivered" }), 140);
-        return { accepted: true, message_id: id };
       },
       async pickPdfFile() {
         return { canceled: false, filePath: "C:\\lab\\ornek_rapor.pdf" };
@@ -108,7 +124,7 @@
         setTimeout(() => emit("ack", { message_id: id, ack_stage: "receiver_delivered" }), 120);
         return { accepted: true, file_id: id, file_name: name };
       },
-      async triggerMockScenario(scenario) {
+      async triggerMockScenario(scenario, options = {}) {
         const peerId = activeCfg?.client_id === "client-b" ? "client-a" : "client-b";
         if (scenario === "incoming_message") {
           emit("message_received", {
@@ -126,6 +142,13 @@
             sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
             file_size: 18432,
             encrypted: activeCfg?.mode !== "insecure",
+          });
+        } else if (scenario === "connection_error") {
+          connected = false;
+          emit("error", {
+            code: options.code || "CONNECTION_LOST",
+            detail: options.detail || "Sunucu bağlantısı beklenmedik şekilde koptu.",
+            fatal: true,
           });
         }
       },
@@ -159,6 +182,19 @@
     els.settingsModal.classList.add("hidden");
   }
 
+  function formatDeliveryBadge(stage) {
+    switch (stage) {
+      case "receiver_delivered":
+        return { text: "✓✓ İletildi", className: "delivery-ticks delivered" };
+      case "server_received":
+        return { text: "✓ Sunucuda", className: "delivery-ticks" };
+      case "failed":
+        return { text: "! İletilemedi", className: "delivery-ticks failed" };
+      default:
+        return { text: "⏳ Gönderiliyor", className: "delivery-ticks" };
+    }
+  }
+
   function renderConnectionHeader(state) {
     const { connection, settings } = state;
     els.connectionIdentity.textContent = settings.client_id;
@@ -166,7 +202,7 @@
 
     if (!connection.connected) {
       els.connectionBar.classList.add("status-disconnected");
-      els.connectionSummary.textContent = "Bağlı değil · Ayarları açın";
+      els.connectionSummary.textContent = "Çevrimdışı · Bağlantı bekleniyor";
       els.securityBadge.className = "security-pill pill-neutral";
       els.securityBadge.textContent = "Çevrimdışı";
       return;
@@ -175,12 +211,12 @@
     if (connection.mode === "secure") {
       els.connectionBar.classList.add("status-connected");
       const algLabel = (connection.algorithm || "rsa-oaep").toUpperCase();
-      els.connectionSummary.textContent = `${settings.host}:${settings.port} · ${algLabel}`;
+      els.connectionSummary.textContent = `Çevrimiçi · ${settings.host}:${settings.port} (${algLabel})`;
       els.securityBadge.className = "security-pill pill-secure";
       els.securityBadge.textContent = `AES-128-GCM · ${algLabel}`;
     } else {
       els.connectionBar.classList.add("status-insecure");
-      els.connectionSummary.textContent = `${settings.host}:${settings.port} · Güvensiz Lab`;
+      els.connectionSummary.textContent = `Çevrimiçi · ${settings.host}:${settings.port} (Güvensiz)`;
       els.securityBadge.className = "security-pill pill-insecure";
       els.securityBadge.textContent = "Plaintext (Güvensiz)";
     }
@@ -244,23 +280,38 @@
 
   function renderChatTimeline(state) {
     const activeConv = state.conversations[state.activeConversationId];
+    const isSystemTab = state.activeConversationId === "system";
+    const isOnline = state.connection.connected;
+
     els.activeChatAvatar.className = `avatar ${activeConv.avatarClass}`;
     els.activeChatAvatar.textContent = activeConv.initials;
     els.activeChatTitle.textContent = activeConv.title;
 
-    if (state.activeConversationId === "system") {
+    if (isSystemTab) {
       els.activeChatSubtitle.textContent = "Salt-okunur bağlantı ve oturum bildirimleri";
-      els.messageInput.disabled = true;
-      els.btnAttachPdf.disabled = true;
-      els.messageInput.placeholder = "Bu kanal sistem bildirimleri içindir";
+    } else if (!isOnline) {
+      els.activeChatSubtitle.textContent = "Çevrimdışı · Relay sunucusuna bağlı değil";
+    } else if (state.connection.peer_online && state.connection.peer_last_seen) {
+      els.activeChatSubtitle.textContent = `Çevrimiçi · Son etkinlik ${state.connection.peer_last_seen}`;
     } else {
-      els.activeChatSubtitle.textContent = state.connection.connected
-        ? `Relay bağlı (${state.settings.host}:${state.settings.port})`
-        : "Mesaj göndermek için bağlantı kurun";
-      els.messageInput.disabled = false;
-      els.btnAttachPdf.disabled = false;
-      els.messageInput.placeholder = "Mesaj yazın...";
+      els.activeChatSubtitle.textContent = `Relay bağlı (${state.settings.host}:${state.settings.port})`;
     }
+
+    if (!isOnline && !isSystemTab) {
+      els.offlineNoticeBar.classList.remove("hidden");
+    } else {
+      els.offlineNoticeBar.classList.add("hidden");
+    }
+
+    const canCompose = isOnline && !isSystemTab;
+    els.messageInput.disabled = !canCompose;
+    els.btnSendMessage.disabled = !canCompose;
+    els.btnAttachPdf.disabled = !canCompose;
+    els.messageInput.placeholder = isSystemTab
+      ? "Bu kanal sistem bildirimleri içindir"
+      : isOnline
+      ? "Mesaj yazın..."
+      : "Mesaj göndermek için önce sunucuya bağlanın";
 
     if (state.lastError) {
       els.toastBanner.textContent = state.lastError;
@@ -311,11 +362,10 @@
         footer.appendChild(timeEl);
 
         if (msg.kind === "outgoing") {
+          const badge = formatDeliveryBadge(msg.deliveryStage);
           const ticks = document.createElement("span");
-          const isDelivered = msg.deliveryStage === "receiver_delivered";
-          const isServerAck = msg.deliveryStage === "server_received";
-          ticks.className = `delivery-ticks${isDelivered ? " delivered" : ""}`;
-          ticks.textContent = isDelivered ? "✓✓" : isServerAck ? "✓" : "·";
+          ticks.className = badge.className;
+          ticks.textContent = badge.text;
           footer.appendChild(ticks);
         }
         bubble.appendChild(footer);
@@ -335,16 +385,15 @@
     renderChatTimeline(state);
   }
 
-  // Subscribe to IPC events from MockIpcBridge / Python bridge
   bridge.onEvent((envelope) => {
     store.applyIpcEvent(envelope);
     renderAll();
   });
 
-  // Event listeners
   els.selectMode.addEventListener("change", syncModeSelectState);
   els.btnOpenSettings.addEventListener("click", openSettingsModal);
   els.btnHeaderSettings.addEventListener("click", openSettingsModal);
+  els.btnOfflineConnect.addEventListener("click", openSettingsModal);
   els.btnCloseSettings.addEventListener("click", closeSettingsModal);
 
   els.conversationSearch.addEventListener("input", (event) => {
@@ -399,14 +448,27 @@
     }
     store.clearError();
     const current = store.getState();
-    const res = await bridge.sendMessage(text);
-    if (res && res.accepted && res.message_id) {
-      store.recordOutgoingMessage(
-        res.message_id,
-        text,
-        current.connection.mode === "secure"
-      );
-      els.messageInput.value = "";
+    const cmdId = `ui-send-${uiCmdSeq++}`;
+
+    // Record immediately in sending state (supports both sync Mock IDs and async Python ACKs)
+    const entry = store.recordOutgoingMessage(
+      null,
+      text,
+      current.connection.mode === "secure",
+      cmdId
+    );
+    els.messageInput.value = "";
+    renderAll();
+
+    const res = bridge.sendCommand
+      ? await bridge.sendCommand("send_message", { text }, cmdId)
+      : await bridge.sendMessage(text);
+
+    if (res && res.accepted === false) {
+      store.markCommandFailed(cmdId);
+    } else if (res && res.message_id && !entry.hasServerId) {
+      entry.id = res.message_id;
+      entry.hasServerId = true;
     }
     renderAll();
   });
@@ -418,13 +480,25 @@
       return;
     }
     const current = store.getState();
-    const res = await bridge.sendFile(picked.filePath);
-    if (res && res.accepted && res.file_id) {
-      store.recordOutgoingFile(
-        res.file_id,
-        res.file_name || "document.pdf",
-        current.connection.mode === "secure"
-      );
+    const cmdId = `ui-file-${uiCmdSeq++}`;
+    const fileName = picked.filePath.split(/[\\/]/).pop() || "document.pdf";
+    const entry = store.recordOutgoingFile(
+      null,
+      fileName,
+      current.connection.mode === "secure",
+      cmdId
+    );
+    renderAll();
+
+    const res = bridge.sendCommand
+      ? await bridge.sendCommand("send_file", { path: picked.filePath }, cmdId)
+      : await bridge.sendFile(picked.filePath);
+
+    if (res && res.accepted === false) {
+      store.markCommandFailed(cmdId);
+    } else if (res && res.file_id && !entry.hasServerId) {
+      entry.id = res.file_id;
+      entry.hasServerId = true;
     }
     renderAll();
   });
@@ -437,7 +511,14 @@
     await bridge.triggerMockScenario("incoming_pdf");
   });
 
-  // Initial render with settings modal visible for Day 4 connection setup
+  els.btnMockError.addEventListener("click", async () => {
+    await bridge.triggerMockScenario("connection_error", {
+      code: "CONNECTION_DROPPED",
+      detail: "Simüle edilen ağ kesintisi: oturum çevrimdışı durumuna geçti.",
+      fatal: true,
+    });
+  });
+
   syncModeSelectState();
   renderAll();
 })();

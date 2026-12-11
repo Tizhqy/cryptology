@@ -7,6 +7,8 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
+  let localSeq = 1;
+
   function peerInfoFor(clientId) {
     const isClientA = clientId !== "client-b";
     return {
@@ -62,11 +64,14 @@
 
     let connection = {
       connected: false,
+      online: false,
       client_id: settings.client_id,
       mode: settings.mode,
       algorithm: settings.algorithm,
       server_fingerprint: null,
       session_established: false,
+      peer_online: false,
+      peer_last_seen: null,
       metrics: null,
     };
 
@@ -116,7 +121,7 @@
 
     function appendSystemLog(text, timestampIso) {
       conversations.system.messages.push({
-        id: `sys-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+        id: `sys-${Date.now()}-${localSeq++}`,
         kind: "system",
         text,
         time: formatTimeHHMM(timestampIso),
@@ -132,6 +137,33 @@
       conversations.peer.initials = info.initials;
     }
 
+    function failInFlightOutgoingMessages() {
+      for (const msg of conversations.peer.messages) {
+        if (msg.kind === "outgoing" && msg.deliveryStage === "sending") {
+          msg.deliveryStage = "failed";
+        }
+      }
+    }
+
+    function bindOrFindOutgoingForAck(messageId) {
+      for (let i = conversations.peer.messages.length - 1; i >= 0; i -= 1) {
+        const msg = conversations.peer.messages[i];
+        if (msg.kind === "outgoing" && msg.id === messageId) {
+          return msg;
+        }
+      }
+      // Correlate async Python bridge ACK with the oldest unbound in-flight outgoing entry
+      for (let i = 0; i < conversations.peer.messages.length; i += 1) {
+        const msg = conversations.peer.messages[i];
+        if (msg.kind === "outgoing" && !msg.hasServerId && msg.deliveryStage === "sending") {
+          msg.id = messageId;
+          msg.hasServerId = true;
+          return msg;
+        }
+      }
+      return null;
+    }
+
     return {
       getState() {
         return {
@@ -143,11 +175,14 @@
           conversations: {
             peer: {
               ...conversations.peer,
-              messages: [...conversations.peer.messages],
+              messages: conversations.peer.messages.map((m) => ({
+                ...m,
+                ...(m.file ? { file: { ...m.file } } : {}),
+              })),
             },
             system: {
               ...conversations.system,
-              messages: [...conversations.system.messages],
+              messages: conversations.system.messages.map((m) => ({ ...m })),
             },
           },
         };
@@ -188,9 +223,12 @@
         return { settings: { ...settings }, needsReconnect };
       },
 
-      recordOutgoingMessage(messageId, text, encrypted) {
+      recordOutgoingMessage(messageId, text, encrypted, commandId = null) {
+        const hasServerId = Boolean(messageId);
         const entry = {
-          id: messageId,
+          id: messageId || `pending-msg-${localSeq++}`,
+          hasServerId,
+          commandId,
           kind: "outgoing",
           text,
           encrypted: Boolean(encrypted),
@@ -201,15 +239,18 @@
         return entry;
       },
 
-      recordOutgoingFile(fileId, fileName, encrypted) {
+      recordOutgoingFile(fileId, fileName, encrypted, commandId = null) {
+        const hasServerId = Boolean(fileId);
         const entry = {
-          id: fileId,
+          id: fileId || `pending-file-${localSeq++}`,
+          hasServerId,
+          commandId,
           kind: "outgoing",
           text: `PDF gönderildi: ${fileName}`,
           file: {
-            file_id: fileId,
+            file_id: fileId || null,
             file_name: fileName,
-            percent: 100,
+            percent: hasServerId ? 100 : 0,
           },
           encrypted: Boolean(encrypted),
           deliveryStage: "sending",
@@ -217,6 +258,19 @@
         };
         conversations.peer.messages.push(entry);
         return entry;
+      },
+
+      markCommandFailed(commandId) {
+        if (!commandId) {
+          return;
+        }
+        for (let i = conversations.peer.messages.length - 1; i >= 0; i -= 1) {
+          const msg = conversations.peer.messages[i];
+          if (msg.kind === "outgoing" && msg.commandId === commandId) {
+            msg.deliveryStage = "failed";
+            break;
+          }
+        }
       },
 
       clearError() {
@@ -227,7 +281,7 @@
         if (!envelope || typeof envelope !== "object") {
           return;
         }
-        const { event, payload = {}, timestamp_utc: ts } = envelope;
+        const { event, payload = {}, timestamp_utc: ts, command_id: commandId } = envelope;
 
         switch (event) {
           case "connected": {
@@ -236,6 +290,7 @@
             connection = {
               ...connection,
               connected: true,
+              online: true,
               client_id: payload.client_id || settings.client_id,
               mode: payload.mode || settings.mode,
               algorithm: payload.algorithm || null,
@@ -248,9 +303,9 @@
                 ? `Güvenli mod (AES-128-GCM · ${connection.algorithm})`
                 : "Güvensiz mod (Plaintext Lab)";
             conversations.peer.messages.push({
-              id: `conn-${Date.now()}`,
+              id: `conn-${localSeq++}`,
               kind: "system",
-              text: `Oturum kuruldu: ${settings.host}:${settings.port} · ${modeDesc}`,
+              text: `Çevrimiçi: ${settings.host}:${settings.port} · ${modeDesc}`,
               time: formatTimeHHMM(ts),
             });
             const metricSummary = payload.metrics
@@ -265,30 +320,39 @@
 
           case "status": {
             const wasConnected = connection.connected;
+            const nowConnected = Boolean(payload.connected);
             connection = {
               ...connection,
-              connected: Boolean(payload.connected),
+              connected: nowConnected,
+              online: nowConnected,
               client_id: payload.client_id || settings.client_id,
               mode: payload.mode || settings.mode,
               algorithm: payload.algorithm || null,
               server_fingerprint: payload.server_fingerprint || null,
               session_established: Boolean(payload.session_established),
+              peer_online: nowConnected ? connection.peer_online : false,
             };
-            if (wasConnected && !connection.connected) {
+            if (wasConnected && !nowConnected) {
+              failInFlightOutgoingMessages();
               conversations.peer.messages.push({
-                id: `disc-${Date.now()}`,
+                id: `disc-${localSeq++}`,
                 kind: "system",
-                text: "Sunucu bağlantısı kapatıldı.",
+                text: "Çevrimdışı: Sunucu bağlantısı kapatıldı.",
                 time: formatTimeHHMM(ts),
               });
-              appendSystemLog("Bağlantı kullanıcı veya yeniden bağlanma isteğiyle kapatıldı.", ts);
+              appendSystemLog("Bağlantı kapatıldı (çevrimdışı durumuna geçildi).", ts);
             }
             break;
           }
 
           case "message_received": {
+            connection = {
+              ...connection,
+              peer_online: true,
+              peer_last_seen: formatTimeHHMM(ts),
+            };
             conversations.peer.messages.push({
-              id: payload.message_id || `in-${Date.now()}`,
+              id: payload.message_id || `in-${localSeq++}`,
               kind: "incoming",
               sender_id: payload.sender_id,
               text: String(payload.text || ""),
@@ -302,8 +366,13 @@
           }
 
           case "file_received": {
+            connection = {
+              ...connection,
+              peer_online: true,
+              peer_last_seen: formatTimeHHMM(ts),
+            };
             conversations.peer.messages.push({
-              id: payload.file_id || `file-in-${Date.now()}`,
+              id: payload.file_id || `file-in-${localSeq++}`,
               kind: "incoming",
               sender_id: payload.sender_id,
               text: `PDF alındı ve SHA-256 doğrulandı (${payload.file_size} B)`,
@@ -313,6 +382,7 @@
                 saved_path: payload.saved_path,
                 sha256: payload.sha256,
                 file_size: payload.file_size,
+                percent: 100,
               },
               encrypted: Boolean(payload.encrypted),
               time: formatTimeHHMM(ts),
@@ -326,13 +396,17 @@
           case "ack": {
             const targetId = payload.message_id;
             const stage = payload.ack_stage || "server_received";
-            for (let i = conversations.peer.messages.length - 1; i >= 0; i -= 1) {
-              const msg = conversations.peer.messages[i];
-              if (msg.id === targetId && msg.kind === "outgoing") {
-                if (stage === "receiver_delivered" || msg.deliveryStage !== "receiver_delivered") {
-                  msg.deliveryStage = stage;
-                }
-                break;
+            if (stage === "receiver_delivered") {
+              connection = {
+                ...connection,
+                peer_online: true,
+                peer_last_seen: formatTimeHHMM(ts),
+              };
+            }
+            const targetMsg = bindOrFindOutgoingForAck(targetId);
+            if (targetMsg) {
+              if (stage === "receiver_delivered" || targetMsg.deliveryStage !== "receiver_delivered") {
+                targetMsg.deliveryStage = stage;
               }
             }
             break;
@@ -340,6 +414,31 @@
 
           case "error": {
             lastError = `${payload.code || "ERROR"}: ${payload.detail || "Bilinmeyen hata"}`;
+            if (commandId) {
+              this.markCommandFailed(commandId);
+            }
+            if (payload.code === "NOT_CONNECTED") {
+              failInFlightOutgoingMessages();
+            }
+            if (payload.fatal) {
+              const wasOnline = connection.connected;
+              connection = {
+                ...connection,
+                connected: false,
+                online: false,
+                session_established: false,
+                peer_online: false,
+              };
+              failInFlightOutgoingMessages();
+              if (wasOnline) {
+                conversations.peer.messages.push({
+                  id: `fatal-${localSeq++}`,
+                  kind: "system",
+                  text: `Bağlantı koptu (${payload.code || "FATAL"}): ${payload.detail || ""}`,
+                  time: formatTimeHHMM(ts),
+                });
+              }
+            }
             appendSystemLog(`Hata -> ${lastError}`, ts);
             break;
           }

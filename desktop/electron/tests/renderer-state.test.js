@@ -125,3 +125,40 @@ test("ChatStore processes connected, dual ACK delivery ticks, unread counts, and
     "sonuc.pdf"
   );
 });
+
+test("ChatStore correlates async Python ACK without pre-assigned ID and transitions to offline on fatal error", () => {
+  const store = createChatStore({ client_id: "client-a", mode: "secure", algorithm: "ml-kem-768" });
+  store.applyIpcEvent({
+    event: "connected",
+    payload: { client_id: "client-a", mode: "secure", algorithm: "ml-kem-768" },
+  });
+  assert.equal(store.getState().connection.online, true);
+
+  // Queue message with null server ID (as when dispatching async JSON Lines to Python stdin)
+  store.recordOutgoingMessage(null, "Asenkron Python mesajı", true, "cmd-async-1");
+  assert.equal(store.getState().conversations.peer.messages.at(-1).deliveryStage, "sending");
+
+  // Incoming Python server_received ACK binds its generated message_id to the pending message
+  store.applyIpcEvent({
+    event: "ack",
+    payload: { message_id: "py-generated-id-1", ack_stage: "server_received" },
+  });
+  const boundMsg = store.getState().conversations.peer.messages.at(-1);
+  assert.equal(boundMsg.id, "py-generated-id-1");
+  assert.equal(boundMsg.deliveryStage, "server_received");
+
+  // Queue a second message and trigger a fatal connection drop before ACK arrives
+  store.recordOutgoingMessage(null, "Kopma öncesi mesaj", true, "cmd-async-2");
+  store.applyIpcEvent({
+    event: "error",
+    payload: { code: "CONNECTION_DROPPED", detail: "Socket closed", fatal: true },
+  });
+
+  const afterDrop = store.getState();
+  assert.equal(afterDrop.connection.connected, false);
+  assert.equal(afterDrop.connection.online, false);
+  assert.equal(afterDrop.connection.session_established, false);
+  // In-flight message was marked failed, followed by a system disconnect notice
+  const failedMsg = afterDrop.conversations.peer.messages.find((m) => m.commandId === "cmd-async-2");
+  assert.equal(failedMsg.deliveryStage, "failed");
+});

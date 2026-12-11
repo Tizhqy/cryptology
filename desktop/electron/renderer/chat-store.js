@@ -28,6 +28,20 @@
     return `${hh}:${mm}`;
   }
 
+  function formatBytes(byteCount) {
+    const n = Number(byteCount);
+    if (!Number.isFinite(n) || n < 0) {
+      return "0 B";
+    }
+    if (n < 1024) {
+      return `${n} B`;
+    }
+    if (n < 1024 * 1024) {
+      return `${(n / 1024).toFixed(1)} KB`;
+    }
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
   function normalizeSettings(raw = {}) {
     const mode = raw.mode === "insecure" ? "insecure" : "secure";
     return {
@@ -365,28 +379,121 @@
             break;
           }
 
+          case "file_progress": {
+            const fileId = payload.file_id;
+            const direction = payload.direction === "send" ? "send" : "receive";
+            const fileName = payload.file_name || "document.pdf";
+            const bytesProcessed = Number(payload.bytes_processed || 0);
+            const totalBytes = Number(payload.total_bytes || 0);
+            const percent = Math.min(100, Math.max(0, Number(payload.percent || 0)));
+
+            let target = null;
+            for (let i = conversations.peer.messages.length - 1; i >= 0; i -= 1) {
+              const m = conversations.peer.messages[i];
+              if (m.file && m.file.file_id === fileId) {
+                target = m;
+                break;
+              }
+            }
+
+            if (!target && direction === "send") {
+              for (let i = 0; i < conversations.peer.messages.length; i += 1) {
+                const m = conversations.peer.messages[i];
+                if (m.kind === "outgoing" && m.file && !m.hasServerId) {
+                  m.id = fileId;
+                  m.hasServerId = true;
+                  m.file.file_id = fileId;
+                  target = m;
+                  break;
+                }
+              }
+            }
+
+            if (!target) {
+              target = {
+                id: fileId || `file-prog-${localSeq++}`,
+                hasServerId: Boolean(fileId),
+                kind: direction === "send" ? "outgoing" : "incoming",
+                text: "",
+                file: {
+                  file_id: fileId,
+                  file_name: fileName,
+                  bytes_processed: bytesProcessed,
+                  total_bytes: totalBytes,
+                  percent,
+                },
+                encrypted: connection.mode === "secure",
+                ...(direction === "send" ? { deliveryStage: "sending" } : {}),
+                time: formatTimeHHMM(ts),
+              };
+              conversations.peer.messages.push(target);
+            } else {
+              target.file.file_name = fileName;
+              target.file.bytes_processed = bytesProcessed;
+              target.file.total_bytes = totalBytes;
+              target.file.percent = percent;
+            }
+
+            const progressText = `${formatBytes(bytesProcessed)} / ${formatBytes(totalBytes)} (%${Math.round(percent)})`;
+            target.text =
+              direction === "send"
+                ? percent >= 100
+                  ? `PDF gönderildi (${formatBytes(totalBytes)})`
+                  : `PDF gönderiliyor: ${progressText}`
+                : percent >= 100
+                ? `PDF indirildi, bütünlük doğrulanıyor...`
+                : `PDF alınıyor: ${progressText}`;
+            break;
+          }
+
           case "file_received": {
             connection = {
               ...connection,
               peer_online: true,
               peer_last_seen: formatTimeHHMM(ts),
             };
-            conversations.peer.messages.push({
-              id: payload.file_id || `file-in-${localSeq++}`,
-              kind: "incoming",
-              sender_id: payload.sender_id,
-              text: `PDF alındı ve SHA-256 doğrulandı (${payload.file_size} B)`,
-              file: {
-                file_id: payload.file_id,
-                file_name: payload.file_name,
-                saved_path: payload.saved_path,
-                sha256: payload.sha256,
-                file_size: payload.file_size,
-                percent: 100,
-              },
-              encrypted: Boolean(payload.encrypted),
-              time: formatTimeHHMM(ts),
-            });
+            const fileId = payload.file_id;
+            let existing = null;
+            if (fileId) {
+              for (let i = conversations.peer.messages.length - 1; i >= 0; i -= 1) {
+                const m = conversations.peer.messages[i];
+                if (m.kind === "incoming" && m.file && m.file.file_id === fileId) {
+                  existing = m;
+                  break;
+                }
+              }
+            }
+
+            const fileInfo = {
+              file_id: fileId,
+              file_name: payload.file_name,
+              saved_path: payload.saved_path,
+              sha256: payload.sha256,
+              file_size: payload.file_size,
+              bytes_processed: payload.file_size,
+              total_bytes: payload.file_size,
+              percent: 100,
+            };
+            const summaryText = `PDF kaydedildi ve SHA-256 doğrulandı (${formatBytes(payload.file_size)})`;
+
+            if (existing) {
+              existing.sender_id = payload.sender_id;
+              existing.text = summaryText;
+              existing.file = fileInfo;
+              existing.encrypted = Boolean(payload.encrypted);
+              existing.time = formatTimeHHMM(ts);
+            } else {
+              conversations.peer.messages.push({
+                id: fileId || `file-in-${localSeq++}`,
+                kind: "incoming",
+                sender_id: payload.sender_id,
+                text: summaryText,
+                file: fileInfo,
+                encrypted: Boolean(payload.encrypted),
+                time: formatTimeHHMM(ts),
+              });
+            }
+
             if (activeConversationId !== "peer") {
               conversations.peer.unreadCount += 1;
             }
@@ -452,6 +559,7 @@
 
   return {
     createChatStore,
+    formatBytes,
     formatTimeHHMM,
     normalizeSettings,
     peerInfoFor,

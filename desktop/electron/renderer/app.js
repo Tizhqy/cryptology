@@ -338,15 +338,59 @@
       if (msg.file) {
         const card = document.createElement("div");
         card.className = "file-card";
+
+        const headerRow = document.createElement("div");
+        headerRow.className = "file-card-header";
+
         const cardTitle = document.createElement("div");
         cardTitle.className = "file-card-title";
         cardTitle.textContent = `PDF: ${msg.file.file_name}`;
+
+        const pctValue = Math.min(100, Math.max(0, Math.round(Number(msg.file.percent ?? 100))));
+        const pctLabel = document.createElement("span");
+        pctLabel.className = "file-card-percent";
+        pctLabel.textContent = `%${pctValue}`;
+        headerRow.append(cardTitle, pctLabel);
+
+        const track = document.createElement("div");
+        track.className = "file-progress-track";
+        const fill = document.createElement("div");
+        fill.className = "file-progress-fill";
+        fill.style.width = `${pctValue}%`;
+        track.appendChild(fill);
+
         const cardSub = document.createElement("div");
         cardSub.className = "file-card-sub";
         cardSub.textContent = msg.file.sha256
-          ? `SHA-256: ${msg.file.sha256.slice(0, 16)}...`
-          : "Parçalı PDF aktarımı";
-        card.append(cardTitle, cardSub);
+          ? `SHA-256 ✓ ${msg.file.sha256.slice(0, 16)}...`
+          : pctValue < 100
+          ? "Parçalar aktarılıyor..."
+          : "Parçalı PDF aktarımı tamamlandı";
+
+        card.append(headerRow, track, cardSub);
+
+        if (msg.file.saved_path) {
+          const pathInfo = document.createElement("div");
+          pathInfo.className = "file-card-path";
+          pathInfo.textContent = `Kayıt: ${msg.file.saved_path}`;
+          card.appendChild(pathInfo);
+
+          if (typeof bridge.revealFile === "function") {
+            const revealBtn = document.createElement("button");
+            revealBtn.type = "button";
+            revealBtn.className = "file-reveal-btn";
+            revealBtn.textContent = "Klasörde Göster";
+            revealBtn.addEventListener("click", async () => {
+              const res = await bridge.revealFile(msg.file.saved_path);
+              if (res && res.revealed === false && res.reason) {
+                els.toastBanner.textContent = res.reason;
+                els.toastBanner.classList.remove("hidden");
+              }
+            });
+            card.appendChild(revealBtn);
+          }
+        }
+
         bubble.appendChild(card);
       }
 

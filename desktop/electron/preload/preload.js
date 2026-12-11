@@ -6,6 +6,7 @@ const CHANNELS = Object.freeze({
   COMMAND: "cryptology:command",
   EVENT: "cryptology:event",
   PICK_PDF: "cryptology:pick-pdf",
+  REVEAL_FILE: "cryptology:reveal-file",
   MOCK_SCENARIO: "cryptology:mock-scenario",
 });
 
@@ -35,6 +36,7 @@ const cryptologyBridge = Object.freeze({
   runBenchmark: (options = {}) => sendCommand("run_benchmark", options),
   runAesTest: (options = {}) => sendCommand("run_aes_test", options),
   pickPdfFile: () => ipcRenderer.invoke(CHANNELS.PICK_PDF),
+  revealFile: (savedPath) => ipcRenderer.invoke(CHANNELS.REVEAL_FILE, { path: savedPath }),
   triggerMockScenario: (scenario, options = {}) =>
     ipcRenderer.invoke(CHANNELS.MOCK_SCENARIO, { scenario, options }),
   onEvent: (listener) => {

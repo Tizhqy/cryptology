@@ -31,6 +31,7 @@ const ELECTRON_CHANNELS = Object.freeze({
   COMMAND: "cryptology:command",
   EVENT: "cryptology:event",
   PICK_PDF: "cryptology:pick-pdf",
+  REVEAL_FILE: "cryptology:reveal-file",
   MOCK_SCENARIO: "cryptology:mock-scenario",
 });
 

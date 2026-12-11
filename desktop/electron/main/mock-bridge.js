@@ -276,29 +276,42 @@ class MockIpcBridge {
 
     const fileId = randomHexId(16);
     const fileName = path.basename(payload.path.trim());
-    const totalBytes = 12288;
+    const totalBytes = 16384;
     const receiverId = peerOf(this._state.client_id);
+    const activeClientId = this._state.client_id;
+    const steps = [4096, 8192, 12288, totalBytes];
 
-    for (const stepBytes of [4096, 8192, totalBytes]) {
-      this._emit(
-        IPC_EVENTS.FILE_PROGRESS,
-        {
-          direction: "send",
-          file_id: fileId,
-          file_name: fileName,
-          bytes_processed: stepBytes,
-          total_bytes: totalBytes,
-          percent: Math.round((stepBytes / totalBytes) * 100),
-        },
-        commandId
-      );
-    }
-
-    this._emit(IPC_EVENTS.ACK, { message_id: fileId, ack_stage: "server_received" }, commandId);
-    this._emit(IPC_EVENTS.ACK, {
-      message_id: fileId,
-      ack_stage: "receiver_delivered",
-      receiver_id: receiverId,
+    steps.forEach((stepBytes, index) => {
+      this._schedule(() => {
+        if (index > 0 && (!this._state.connected || this._state.client_id !== activeClientId)) {
+          return;
+        }
+        this._emit(
+          IPC_EVENTS.FILE_PROGRESS,
+          {
+            direction: "send",
+            file_id: fileId,
+            file_name: fileName,
+            bytes_processed: stepBytes,
+            total_bytes: totalBytes,
+            percent: Math.round((stepBytes / totalBytes) * 100),
+          },
+          commandId
+        );
+        if (stepBytes === totalBytes) {
+          this._emit(IPC_EVENTS.ACK, { message_id: fileId, ack_stage: "server_received" }, commandId);
+          this._schedule(() => {
+            if (!this._state.connected || this._state.client_id !== activeClientId) {
+              return;
+            }
+            this._emit(IPC_EVENTS.ACK, {
+              message_id: fileId,
+              ack_stage: "receiver_delivered",
+              receiver_id: receiverId,
+            });
+          }, this._replyDelayMs);
+        }
+      }, index * Math.max(0, Math.floor(this._replyDelayMs / 2)));
     });
 
     return { accepted: true, mode: "mock", file_id: fileId, file_name: fileName };
@@ -377,24 +390,33 @@ class MockIpcBridge {
         const fileId = options.file_id || randomHexId(16);
         const fileName = options.file_name || "lab_raporu_taslak.pdf";
         const fileSize = options.file_size || 24576;
-        this._emit(IPC_EVENTS.FILE_PROGRESS, {
-          direction: "receive",
-          file_id: fileId,
-          file_name: fileName,
-          bytes_processed: fileSize,
-          total_bytes: fileSize,
-          percent: 100,
+        const stepDelay = Math.max(0, Math.floor(this._replyDelayMs / 2));
+        const chunks = [8192, 16384, fileSize];
+
+        chunks.forEach((processed, idx) => {
+          this._schedule(() => {
+            this._emit(IPC_EVENTS.FILE_PROGRESS, {
+              direction: "receive",
+              file_id: fileId,
+              file_name: fileName,
+              bytes_processed: processed,
+              total_bytes: fileSize,
+              percent: Math.round((processed / fileSize) * 100),
+            });
+            if (processed === fileSize) {
+              this._emit(IPC_EVENTS.FILE_RECEIVED, {
+                sender_id: senderId,
+                file_id: fileId,
+                file_name: fileName,
+                saved_path: `downloads/${fileId.slice(0, 8)}_${fileName}`,
+                sha256: crypto.createHash("sha256").update(fileName).digest("hex"),
+                file_size: fileSize,
+                encrypted,
+              });
+            }
+          }, idx * stepDelay);
         });
-        const envelope = this._emit(IPC_EVENTS.FILE_RECEIVED, {
-          sender_id: senderId,
-          file_id: fileId,
-          file_name: fileName,
-          saved_path: `downloads/${fileId.slice(0, 8)}_${fileName}`,
-          sha256: crypto.createHash("sha256").update(fileName).digest("hex"),
-          file_size: fileSize,
-          encrypted,
-        });
-        return { triggered: true, event: envelope.event };
+        return { triggered: true, event: IPC_EVENTS.FILE_RECEIVED, file_id: fileId };
       }
       case "connection_error": {
         const envelope = this._emit(IPC_EVENTS.ERROR, {

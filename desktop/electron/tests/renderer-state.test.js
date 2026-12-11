@@ -162,3 +162,83 @@ test("ChatStore correlates async Python ACK without pre-assigned ID and transiti
   const failedMsg = afterDrop.conversations.peer.messages.find((m) => m.commandId === "cmd-async-2");
   assert.equal(failedMsg.deliveryStage, "failed");
 });
+
+test("ChatStore tracks multi-chunk outgoing and incoming PDF progress and upgrades incoming bubble in place", () => {
+  const store = createChatStore({ client_id: "client-a", mode: "secure", algorithm: "rsa-oaep" });
+  store.applyIpcEvent({
+    event: "connected",
+    payload: { client_id: "client-a", mode: "secure", algorithm: "rsa-oaep" },
+  });
+
+  // Outgoing PDF starts unbound (null fileId), then binds on first send file_progress
+  store.recordOutgoingFile(null, "odev.pdf", true, "cmd-pdf-1");
+  store.applyIpcEvent({
+    event: "file_progress",
+    payload: {
+      direction: "send",
+      file_id: "f-send-1",
+      file_name: "odev.pdf",
+      bytes_processed: 4096,
+      total_bytes: 8192,
+      percent: 50,
+    },
+  });
+  let outgoingPdf = store.getState().conversations.peer.messages.at(-1);
+  assert.equal(outgoingPdf.id, "f-send-1");
+  assert.equal(outgoingPdf.file.percent, 50);
+
+  store.applyIpcEvent({
+    event: "file_progress",
+    payload: {
+      direction: "send",
+      file_id: "f-send-1",
+      file_name: "odev.pdf",
+      bytes_processed: 8192,
+      total_bytes: 8192,
+      percent: 100,
+    },
+  });
+  store.applyIpcEvent({
+    event: "ack",
+    payload: { message_id: "f-send-1", ack_stage: "receiver_delivered" },
+  });
+  outgoingPdf = store.getState().conversations.peer.messages.at(-1);
+  assert.equal(outgoingPdf.file.percent, 100);
+  assert.equal(outgoingPdf.deliveryStage, "receiver_delivered");
+
+  // Incoming PDF emits multiple receive progress chunks and then file_received without duplicating bubble
+  const countBeforeIncoming = store.getState().conversations.peer.messages.length;
+  store.applyIpcEvent({
+    event: "file_progress",
+    payload: {
+      direction: "receive",
+      file_id: "f-recv-9",
+      file_name: "gelen_rapor.pdf",
+      bytes_processed: 4096,
+      total_bytes: 12288,
+      percent: 33.3,
+    },
+  });
+  assert.equal(store.getState().conversations.peer.messages.length, countBeforeIncoming + 1);
+  assert.equal(store.getState().conversations.peer.messages.at(-1).file.percent, 33.3);
+
+  store.applyIpcEvent({
+    event: "file_received",
+    payload: {
+      sender_id: "client-b",
+      file_id: "f-recv-9",
+      file_name: "gelen_rapor.pdf",
+      saved_path: "downloads/f-recv-9_gelen_rapor.pdf",
+      sha256: "b".repeat(64),
+      file_size: 12288,
+      encrypted: true,
+    },
+  });
+
+  const messagesAfterComplete = store.getState().conversations.peer.messages;
+  assert.equal(messagesAfterComplete.length, countBeforeIncoming + 1);
+  const completedIncoming = messagesAfterComplete.at(-1);
+  assert.equal(completedIncoming.file.percent, 100);
+  assert.equal(completedIncoming.file.saved_path, "downloads/f-recv-9_gelen_rapor.pdf");
+  assert.equal(completedIncoming.file.sha256, "b".repeat(64));
+});

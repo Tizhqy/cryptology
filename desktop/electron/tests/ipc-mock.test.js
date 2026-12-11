@@ -185,13 +185,16 @@ test("MockIpcBridge handles connect, dual ACK messaging, algorithm reconnect, sc
   assert.equal(events[0].event, "connected");
   assert.equal(events[0].payload.algorithm, "ml-kem-768");
 
-  // Trigger mock incoming PDF scenario
+  // Trigger mock incoming PDF scenario (emits progressive file_progress chunks then file_received)
   events.length = 0;
   const scenarioResult = bridge.triggerScenario("incoming_pdf", { file_name: "deneme.pdf" });
   assert.equal(scenarioResult.triggered, true);
-  assert.equal(events[0].event, "file_progress");
-  assert.equal(events[1].event, "file_received");
-  assert.equal(events[1].payload.file_name, "deneme.pdf");
+  const progressPercents = events
+    .filter((e) => e.event === "file_progress")
+    .map((e) => e.payload.percent);
+  assert.deepEqual(progressPercents, [33, 67, 100]);
+  assert.equal(events.at(-1).event, "file_received");
+  assert.equal(events.at(-1).payload.file_name, "deneme.pdf");
 
   // Disconnect clears active session
   events.length = 0;

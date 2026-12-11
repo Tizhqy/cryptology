@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { app, BrowserWindow, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 
 const {
   ELECTRON_CHANNELS,
@@ -99,6 +99,20 @@ function registerIpcHandlers() {
       return { canceled: true, filePath: null };
     }
     return { canceled: false, filePath: result.filePaths[0] };
+  });
+
+  ipcMain.handle(ELECTRON_CHANNELS.REVEAL_FILE, async (_event, request = {}) => {
+    const rawPath = typeof request.path === "string" ? request.path.trim() : "";
+    if (!rawPath || !rawPath.toLowerCase().endsWith(".pdf")) {
+      return { revealed: false, reason: "Only saved .pdf paths can be revealed." };
+    }
+    const repoRoot = path.resolve(__dirname, "..", "..", "..");
+    const resolvedPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(repoRoot, rawPath);
+    if (!fs.existsSync(resolvedPath)) {
+      return { revealed: false, reason: "Saved PDF file does not exist on disk.", resolvedPath };
+    }
+    shell.showItemInFolder(resolvedPath);
+    return { revealed: true, resolvedPath };
   });
 
   ipcMain.handle(ELECTRON_CHANNELS.MOCK_SCENARIO, async (_event, request = {}) => {

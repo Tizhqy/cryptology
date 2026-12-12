@@ -1,0 +1,15 @@
+{
+  "name": "cryptology-electron-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hardened Electron desktop UI and JSON Lines IPC adapter for Cryptology Security Lab",
+  "main": "main/index.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --mock",
+    "test": "node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

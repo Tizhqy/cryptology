@@ -82,12 +82,22 @@ python scripts/verify_remote_server.py --host SERVER_IP --port 5050 --mode secur
 ```
 4. For manual interactive CLI sessions on two separate workstations, set `"server_host"` in `config/client-a.json` and `config/client-b.json` (or local copies) to `SERVER_IP` and run Client A and Client B.
 
-## 5. Electron Desktop UI (Mock & Contract Tests)
+## 5. Electron Desktop UI (Live Python Bridge & Mock Mode)
 
 From `desktop/electron`:
 ```powershell
 cd desktop/electron
+
+# Run all 12 Electron unit, contract, and live Python core smoke tests:
 npm test
+
+# Install Electron binary (first time only):
 npm install
+
+# Start Electron connected to live Python client_bridge.py (JSON Lines stdin/stdout):
+npm start
+
+# Or start Electron in offline Mock Simulator mode:
 npm run dev
 ```
+See [docs/HANDOVER_UI_AWS_DAY7.md](./HANDOVER_UI_AWS_DAY7.md) for running two simultaneous Electron windows (`client-a` and `client-b`) against a local or AWS EC2 `RelayServer`.

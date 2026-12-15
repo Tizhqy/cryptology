@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" data-theme="night">
 <head>
   <meta charset="UTF-8" />
   <meta
@@ -11,7 +11,8 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <div id="app-shell" class="app-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
     <!-- Left Sidebar: Telegram-like Conversation List -->
     <aside class="sidebar" aria-label="Konuşma Listesi">
       <header class="sidebar-header">
@@ -33,31 +34,26 @@
             autocomplete="off"
           />
         </div>
+        <button
+          type="button"
+          id="btn-theme-toggle"
+          class="icon-button theme-toggle-btn"
+          title="Tema Değiştir (Gece)"
+          aria-label="Tema Değiştir"
+        >
+          &#127769;
+        </button>
       </header>
 
       <div id="sidebar-connection-bar" class="connection-banner status-disconnected">
         <span id="connection-dot" class="status-dot"></span>
         <div class="connection-banner-text">
-          <strong id="connection-identity">client-a</strong>
+          <strong id="connection-identity">İstemci</strong>
           <span id="connection-summary">Bağlı değil · Ayarları yapılandırın</span>
         </div>
       </div>
 
-      <ul id="conversation-list" class="conversation-list" role="listbox">
-        <!-- Populated dynamically by renderer/app.js (with static fallback preview) -->
-        <li class="conversation-item active" data-chat-id="peer">
-          <div class="avatar avatar-peer">CB</div>
-          <div class="conversation-meta">
-            <div class="conversation-top-row">
-              <span class="conversation-title">Client B</span>
-              <span class="conversation-time">22:15</span>
-            </div>
-            <div class="conversation-bottom-row">
-              <span class="conversation-preview">Uçtan uca oturum hazır, mesaj bekliyor...</span>
-            </div>
-          </div>
-        </li>
-      </ul>
+      <ul id="conversation-list" class="conversation-list" role="listbox"></ul>
 
       <footer id="mock-simulator-footer" class="sidebar-footer">
         <span class="mock-toolbar-label">Mock Olay Simülatörü</span>
@@ -79,11 +75,20 @@
     <main class="chat-pane" aria-label="Sohbet Ekranı">
       <header class="chat-header">
         <div class="chat-peer-info">
-          <div id="active-chat-avatar" class="avatar avatar-peer">CB</div>
+          <button
+            type="button"
+            id="btn-toggle-sidebar"
+            class="icon-button mobile-sidebar-btn"
+            title="Konuşma Listesi"
+            aria-label="Konuşma Listesini Aç"
+          >
+            &#9776;
+          </button>
+          <div id="active-chat-avatar" class="avatar avatar-peer">--</div>
           <div class="chat-peer-text">
-            <h1 id="active-chat-title" class="chat-peer-title">Client B</h1>
+            <h1 id="active-chat-title" class="chat-peer-title">Sohbet</h1>
             <p id="active-chat-subtitle" class="chat-peer-subtitle">
-              Relay üzerinden eşleşmeye hazır
+              Bağlantı bekleniyor
             </p>
           </div>
         </div>
@@ -92,23 +97,86 @@
           <span id="chat-security-badge" class="security-pill pill-neutral">
             Oturum Bekleniyor
           </span>
+          <div id="tools-menu-wrapper" class="tools-menu-wrapper">
+            <button
+              type="button"
+              id="btn-tools-menu"
+              class="secondary-button"
+              aria-haspopup="true"
+              aria-expanded="false"
+            >
+              Araçlar &#9662;
+            </button>
+            <div id="tools-dropdown" class="tools-dropdown hidden" role="menu">
+              <button type="button" class="tools-menu-item" data-tool-action="open_benchmark" role="menuitem">
+                <span>Benchmark</span>
+                <kbd>Ctrl+Shift+B</kbd>
+              </button>
+              <button type="button" class="tools-menu-item" data-tool-action="open_inspector" role="menuitem">
+                <span>Olay İnceleyici</span>
+                <kbd>Ctrl+Shift+I</kbd>
+              </button>
+              <button type="button" class="tools-menu-item" data-tool-action="open_aes_test" role="menuitem">
+                <span>Manuel AES Testi</span>
+                <kbd>Ctrl+Shift+A</kbd>
+              </button>
+              <button type="button" class="tools-menu-item" data-tool-action="open_connection_test" role="menuitem">
+                <span>Bağlantı Testi</span>
+                <kbd>Ctrl+Shift+T</kbd>
+              </button>
+              <div class="tools-menu-divider"></div>
+              <button type="button" class="tools-menu-item" data-tool-action="send_pdf" role="menuitem">
+                <span>PDF Gönder</span>
+                <kbd>Ctrl+O</kbd>
+              </button>
+              <button type="button" class="tools-menu-item" data-tool-action="reconnect" role="menuitem">
+                <span>Yeniden Bağlan</span>
+                <kbd>Ctrl+Shift+R</kbd>
+              </button>
+              <button type="button" class="tools-menu-item" data-tool-action="export_logs" role="menuitem">
+                <span>Log Dışa Aktar</span>
+                <kbd>Ctrl+Shift+L</kbd>
+              </button>
+              <button type="button" class="tools-menu-item" data-tool-action="open_settings" role="menuitem">
+                <span>Bağlantı Ayarları</span>
+                <kbd>Ctrl+,</kbd>
+              </button>
+              <button type="button" class="tools-menu-item" data-tool-action="cycle_theme" role="menuitem">
+                <span>Tema Değiştir</span>
+                <kbd id="menu-theme-label">Gece</kbd>
+              </button>
+            </div>
+          </div>
           <button type="button" id="btn-header-settings" class="secondary-button">
             Bağlantı Ayarları
           </button>
         </div>
       </header>
 
-      <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
+      <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite">
+        <span id="toast-text" class="toast-text"></span>
+        <div class="toast-actions">
+          <button type="button" id="btn-toast-reconnect" class="secondary-button compact-btn">
+            Yeniden Bağlan
+          </button>
+          <button type="button" id="btn-toast-dismiss" class="icon-button compact-icon-btn" aria-label="Bildirimi Kapat">
+            &#10005;
+          </button>
+        </div>
+      </div>
 
-      <section id="chat-messages" class="chat-messages" aria-live="polite">
-        <div class="date-divider"><span>Bugün</span></div>
-      </section>
+      <section id="chat-messages" class="chat-messages" aria-live="polite"></section>
 
       <div id="offline-notice-bar" class="offline-notice-bar">
         <span>Çevrimdışı moddasınız — Mesaj veya PDF göndermek için sunucuya bağlanın.</span>
-        <button type="button" id="btn-offline-connect" class="secondary-button">
-          Şimdi Bağlan
-        </button>
+        <div class="offline-actions">
+          <button type="button" id="btn-offline-reconnect" class="secondary-button">
+            Yeniden Bağlan (Ctrl+Shift+R)
+          </button>
+          <button type="button" id="btn-offline-connect" class="secondary-button">
+            Ayarlar
+          </button>
+        </div>
       </div>
 
       <form id="chat-composer-form" class="chat-composer" autocomplete="off">
@@ -162,7 +230,7 @@
         <div class="form-row-two">
           <label class="form-field">
             <span>Sunucu IP / Host</span>
-            <input type="text" id="input-host" value="127.0.0.1" required />
+            <input type="text" id="input-host" value="" placeholder="Sunucu IP (örn. 127.0.0.1 veya AWS IP)" required />
           </label>
           <label class="form-field">
             <span>TCP Port</span>
@@ -221,6 +289,228 @@
     </div>
   </div>
 
+  <!-- Benchmark Modal (Ctrl+Shift+B) -->
+  <div id="benchmark-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="benchmark-modal-title">
+    <div class="modal-card modal-card-wide">
+      <header class="modal-header">
+        <div>
+          <h2 id="benchmark-modal-title">Anahtar Değişimi Benchmark</h2>
+          <p class="modal-subtitle">
+            Dört anahtar değişimi yönteminin gerçek gecikme ve ağ paketi boyutlarını ölçün, CSV/JSON olarak dışa aktarın.
+          </p>
+        </div>
+        <button type="button" id="btn-close-benchmark" class="icon-button" aria-label="Kapat">
+          &#10005;
+        </button>
+      </header>
+
+      <div class="lab-toolbar">
+        <div class="alg-checkbox-group">
+          <label class="checkbox-pill"><input type="checkbox" name="bench-alg" value="rsa-oaep" checked /> RSA-2048 OAEP</label>
+          <label class="checkbox-pill"><input type="checkbox" name="bench-alg" value="dh-2048" checked /> DH-2048</label>
+          <label class="checkbox-pill"><input type="checkbox" name="bench-alg" value="ecdh" checked /> ECDH P-256</label>
+          <label class="checkbox-pill"><input type="checkbox" name="bench-alg" value="ml-kem-768" checked /> ML-KEM-768</label>
+        </div>
+        <div class="lab-toolbar-controls">
+          <label class="inline-field">
+            <span>Tekrar</span>
+            <input type="number" id="input-bench-iterations" value="10" min="1" max="100" />
+          </label>
+          <button type="button" id="btn-run-benchmark" class="primary-button">
+            Benchmark Çalıştır
+          </button>
+        </div>
+      </div>
+
+      <div class="lab-meta-row">
+        <span id="benchmark-source-badge" class="security-pill pill-neutral">Henüz ölçüm yok</span>
+        <span id="benchmark-status-line" class="lab-status-text">Ölçüm başlatmak için yukarıdaki butona basın.</span>
+      </div>
+
+      <div class="lab-table-wrapper">
+        <table class="lab-table">
+          <thead>
+            <tr>
+              <th>Yöntem</th>
+              <th>Örnek</th>
+              <th>KeyGen (ms)</th>
+              <th>KeyExch Ort (ms)</th>
+              <th>Min / Max (ms)</th>
+              <th>Gönderilen / Alınan (B)</th>
+              <th>Toplam Ağ (B)</th>
+            </tr>
+          </thead>
+          <tbody id="benchmark-table-body">
+            <tr>
+              <td colspan="7" class="lab-empty-cell">Henüz benchmark verisi yok.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="lab-export-row">
+        <span id="benchmark-paths-info" class="lab-status-text"></span>
+        <div class="lab-export-actions">
+          <button type="button" id="btn-export-bench-csv" class="secondary-button" disabled>
+            CSV Dışa Aktar
+          </button>
+          <button type="button" id="btn-export-bench-json" class="secondary-button" disabled>
+            JSON Dışa Aktar
+          </button>
+        </div>
+      </div>
+
+      <pre id="benchmark-json-preview" class="code-preview hidden"></pre>
+    </div>
+  </div>
+
+  <!-- Event Inspector Modal (Ctrl+Shift+I) -->
+  <div id="inspector-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="inspector-modal-title">
+    <div class="modal-card modal-card-wide">
+      <header class="modal-header">
+        <div>
+          <h2 id="inspector-modal-title">IPC Olay İnceleyici</h2>
+          <p class="modal-subtitle">
+            Python / Mock IPC köprüsünden gelen gerçek olay akışı. Ham anahtarlar ve PEM blokları gösterilmez.
+          </p>
+        </div>
+        <button type="button" id="btn-close-inspector" class="icon-button" aria-label="Kapat">
+          &#10005;
+        </button>
+      </header>
+
+      <div class="lab-toolbar">
+        <div class="lab-toolbar-controls">
+          <label class="inline-field">
+            <span>Filtre</span>
+            <select id="select-inspector-filter">
+              <option value="all">Tüm Olaylar</option>
+              <option value="connected">connected</option>
+              <option value="status">status</option>
+              <option value="message_received">message_received</option>
+              <option value="file_progress">file_progress</option>
+              <option value="file_received">file_received</option>
+              <option value="ack">ack</option>
+              <option value="benchmark_result">benchmark_result</option>
+              <option value="aes_test_result">aes_test_result</option>
+              <option value="error">error</option>
+            </select>
+          </label>
+          <span class="security-pill pill-secure">Gizli anahtar/PEM filtrelenir</span>
+        </div>
+        <div class="lab-export-actions">
+          <button type="button" id="btn-export-inspector-logs" class="secondary-button">
+            Log Dışa Aktar (Ctrl+Shift+L)
+          </button>
+          <button type="button" id="btn-clear-inspector" class="danger-button">
+            Temizle
+          </button>
+        </div>
+      </div>
+
+      <div id="inspector-event-list" class="inspector-list">
+        <div class="lab-empty-cell">Henüz IPC olayı kaydedilmedi.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Manual AES Comparison Modal (Ctrl+Shift+A) -->
+  <div id="aes-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="aes-modal-title">
+    <div class="modal-card">
+      <header class="modal-header">
+        <div>
+          <h2 id="aes-modal-title">Manuel AES-128 Karşılaştırma Testi</h2>
+          <p class="modal-subtitle">
+            Eğitsel manuel AES-128 implementasyonunu cryptography kütüphanesi ile tek blok üzerinde karşılaştırın.
+          </p>
+        </div>
+        <button type="button" id="btn-close-aes" class="icon-button" aria-label="Kapat">
+          &#10005;
+        </button>
+      </header>
+
+      <form id="aes-test-form" class="settings-form">
+        <label class="form-field">
+          <span>Plaintext (16 Bayt · 32 Hex)</span>
+          <input
+            type="text"
+            id="input-aes-plaintext"
+            value="00112233445566778899aabbccddeeff"
+            spellcheck="false"
+            required
+          />
+        </label>
+        <label class="form-field">
+          <span>Anahtar (16 Bayt · 32 Hex)</span>
+          <input
+            type="text"
+            id="input-aes-key"
+            value="000102030405060708090a0b0c0d0e0f"
+            spellcheck="false"
+            required
+          />
+        </label>
+        <div id="aes-error-text" class="lab-error-text hidden"></div>
+        <div class="modal-actions">
+          <button type="button" id="btn-aes-nist-vector" class="secondary-button">
+            NIST Vektörü
+          </button>
+          <button type="submit" id="btn-run-aes-test" class="primary-button">
+            Karşılaştırmayı Çalıştır
+          </button>
+        </div>
+      </form>
+
+      <div id="aes-result-card" class="lab-result-card hidden">
+        <div class="lab-meta-row">
+          <span id="aes-match-badge" class="security-pill pill-neutral">-</span>
+          <span id="aes-timing-text" class="lab-status-text"></span>
+        </div>
+        <div class="hex-pair">
+          <span class="hex-label">Manuel AES Çıktısı</span>
+          <code id="aes-manual-hex" class="hex-code"></code>
+        </div>
+        <div class="hex-pair">
+          <span class="hex-label">Kütüphane AES Çıktısı</span>
+          <code id="aes-library-hex" class="hex-code"></code>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Connection Test Modal (Ctrl+Shift+T) -->
+  <div id="conntest-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="conntest-modal-title">
+    <div class="modal-card">
+      <header class="modal-header">
+        <div>
+          <h2 id="conntest-modal-title">Bağlantı ve Oturum Tanılama</h2>
+          <p class="modal-subtitle">
+            Sunucu TCP erişilebilirliğini ölçün ve aktif oturum/el sıkışma durumunu doğrulayın.
+          </p>
+        </div>
+        <button type="button" id="btn-close-conntest" class="icon-button" aria-label="Kapat">
+          &#10005;
+        </button>
+      </header>
+
+      <div id="conntest-summary-grid" class="conntest-grid"></div>
+
+      <div id="conntest-probe-result" class="lab-result-card">
+        <span class="lab-status-text">TCP erişim testi henüz çalıştırılmadı.</span>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="btn-conntest-reconnect" class="secondary-button">
+          Yeniden Bağlan (Ctrl+Shift+R)
+        </button>
+        <button type="button" id="btn-run-conntest" class="primary-button">
+          TCP &amp; Durum Testi Çalıştır
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./lab-tools.js" defer></script>
   <script src="./chat-store.js" defer></script>
   <script src="./app.js" defer></script>
 </body>

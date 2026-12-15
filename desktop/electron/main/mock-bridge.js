@@ -322,14 +322,20 @@ class MockIpcBridge {
     const iterations = payload.iterations || 10;
     const results = algorithms.map((alg) => {
       const profile = MOCK_HANDSHAKE_PROFILES[alg];
+      const totalNetwork = profile.bytes_sent + profile.bytes_received;
       return {
         method: alg,
+        role: "client",
         sample_count: iterations,
         avg_key_generation_ms: profile.key_generation_ms,
         avg_key_exchange_ms: profile.key_exchange_ms,
+        min_key_exchange_ms: Number((profile.key_exchange_ms * 0.85).toFixed(4)),
+        max_key_exchange_ms: Number((profile.key_exchange_ms * 1.18).toFixed(4)),
         avg_bytes_sent: profile.bytes_sent,
         avg_bytes_received: profile.bytes_received,
-        avg_network_bytes: profile.bytes_sent + profile.bytes_received,
+        avg_network_bytes: totalNetwork,
+        total_bytes_sent: profile.bytes_sent * iterations,
+        total_network_bytes: totalNetwork * iterations,
         simulated_mock: true,
       };
     });

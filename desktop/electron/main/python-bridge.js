@@ -35,13 +35,35 @@ function resolveBridgeScriptPath(repoRoot = DEFAULT_REPO_ROOT) {
   return path.join(repoRoot, "src", "clients", "client-app", "client_bridge.py");
 }
 
+function resolvePackagedBridgeExecutable(resourcesPath = process.resourcesPath) {
+  if (process.env.CRYPTOLOGY_CLIENT_BIN && process.env.CRYPTOLOGY_CLIENT_BIN.trim()) {
+    return process.env.CRYPTOLOGY_CLIENT_BIN.trim();
+  }
+  if (!resourcesPath || typeof resourcesPath !== "string") {
+    return null;
+  }
+  const binaryName =
+    process.platform === "win32" ? "cryptology-client.exe" : "cryptology-client";
+  const candidate = path.join(resourcesPath, "python-core", binaryName);
+  return fs.existsSync(candidate) ? candidate : null;
+}
+
 class PythonIpcBridge {
   /**
-   * Spawns the Python JSON Lines bridge (`client_bridge.py`) without a shell (`shell: false`)
-   * and exchanges NDJSON commands/events over stdin/stdout while keeping logs on stderr.
+   * Spawns the Python JSON Lines bridge (`client_bridge.py` or packaged PyInstaller binary)
+   * without a shell (`shell: false`) and exchanges NDJSON commands/events over stdin/stdout
+   * while keeping logs on stderr.
    */
   constructor(options = {}) {
     this._repoRoot = options.repoRoot || DEFAULT_REPO_ROOT;
+    const hasExplicitScriptOrPython = Boolean(
+      options.pythonExecutable || options.bridgeScriptPath
+    );
+    this._packagedExecutable =
+      options.packagedExecutable ||
+      (!hasExplicitScriptOrPython
+        ? resolvePackagedBridgeExecutable(options.resourcesPath)
+        : null);
     this._pythonExecutable =
       options.pythonExecutable || resolvePythonExecutable(this._repoRoot);
     this._bridgeScriptPath =
@@ -76,7 +98,10 @@ class PythonIpcBridge {
     this._stdoutBuffer = "";
     this._stderrBuffer = "";
 
-    const child = this._spawnFn(this._pythonExecutable, [this._bridgeScriptPath], {
+    const spawnCommand = this._packagedExecutable || this._pythonExecutable;
+    const spawnArgs = this._packagedExecutable ? [] : [this._bridgeScriptPath];
+
+    const child = this._spawnFn(spawnCommand, spawnArgs, {
       cwd: this._repoRoot,
       shell: false,
       windowsHide: true,
@@ -105,7 +130,7 @@ class PythonIpcBridge {
         this._onEvent(
           createEventEnvelope(IPC_EVENTS.ERROR, {
             code: "PYTHON_SPAWN_FAILED",
-            detail: `Failed to start Python bridge (${this._pythonExecutable}): ${err.message}`,
+            detail: `Failed to start Python bridge (${spawnCommand}): ${err.message}`,
             fatal: true,
           })
         );
@@ -249,5 +274,6 @@ class PythonIpcBridge {
 module.exports = {
   PythonIpcBridge,
   resolveBridgeScriptPath,
+  resolvePackagedBridgeExecutable,
   resolvePythonExecutable,
 };

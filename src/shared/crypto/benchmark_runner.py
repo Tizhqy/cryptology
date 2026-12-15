@@ -25,9 +25,14 @@ from typing import Any, Callable, Sequence
 from .key_exchange import SUPPORTED_KEY_EXCHANGE_METHODS
 from .metrics import Stopwatch
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-SOURCE_ROOT = REPO_ROOT / "src"
-CLIENT_APP_ROOT = SOURCE_ROOT / "clients" / "client-app"
+if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+    REPO_ROOT = Path(sys._MEIPASS)
+    SOURCE_ROOT = REPO_ROOT
+    CLIENT_APP_ROOT = REPO_ROOT
+else:
+    REPO_ROOT = Path(__file__).resolve().parents[3]
+    SOURCE_ROOT = REPO_ROOT / "src"
+    CLIENT_APP_ROOT = SOURCE_ROOT / "clients" / "client-app"
 
 # Standard Ethernet (14 B) + IPv4 (20 B) + TCP (20 B) header size per packet on wire.
 # A complete session setup exchanges:
@@ -45,6 +50,12 @@ def _utc_now_iso() -> str:
 
 
 def _load_client_core_cls() -> Any:
+    try:
+        from application.client_core import ClientCore
+
+        return ClientCore
+    except ImportError:
+        pass
     for entry in (str(CLIENT_APP_ROOT), str(SOURCE_ROOT)):
         if entry not in sys.path:
             sys.path.insert(0, entry)

@@ -13,9 +13,12 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-SOURCE_ROOT = Path(__file__).resolve().parents[3]
-if str(SOURCE_ROOT) not in sys.path:
-    sys.path.insert(0, str(SOURCE_ROOT))
+if not getattr(sys, "frozen", False):
+    _resolved_path = Path(__file__).resolve()
+    if len(_resolved_path.parents) > 3:
+        SOURCE_ROOT = _resolved_path.parents[3]
+        if str(SOURCE_ROOT) not in sys.path:
+            sys.path.insert(0, str(SOURCE_ROOT))
 
 from shared.crypto import (  # noqa: E402
     AES_GCM_OVERHEAD_BYTES,

@@ -12,12 +12,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TextIO
 
-APP_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = Path(__file__).resolve().parents[4]
-SOURCE_ROOT = REPO_ROOT / "src"
-for path_entry in (str(APP_ROOT), str(SOURCE_ROOT)):
-    if path_entry not in sys.path:
-        sys.path.insert(0, path_entry)
+if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+    REPO_ROOT = Path(sys._MEIPASS)
+    APP_ROOT = REPO_ROOT
+    SOURCE_ROOT = REPO_ROOT
+else:
+    APP_ROOT = Path(__file__).resolve().parents[1]
+    REPO_ROOT = Path(__file__).resolve().parents[4]
+    SOURCE_ROOT = REPO_ROOT / "src"
+    for path_entry in (str(APP_ROOT), str(SOURCE_ROOT)):
+        if path_entry not in sys.path:
+            sys.path.insert(0, path_entry)
 
 from application.client_core import ClientCore  # noqa: E402
 from server.relay import RelayServer  # noqa: E402
@@ -286,7 +291,12 @@ class JsonLinesIpcBridge:
         if iterations < 1:
             raise ValueError("iterations must be >= 1")
 
-        results_dir = Path(str(payload.get("results_dir", REPO_ROOT / "results")))
+        default_results_dir = (
+            Path.home() / "Downloads" / "CryptologySecurityLab" / "results"
+            if getattr(sys, "frozen", False)
+            else REPO_ROOT / "results"
+        )
+        results_dir = Path(str(payload.get("results_dir") or default_results_dir))
         runner = KeyExchangeBenchmarkRunner(
             algorithms=algorithms,
             iterations=iterations,

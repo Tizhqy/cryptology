@@ -100,9 +100,12 @@ class PythonIpcBridge {
 
     const spawnCommand = this._packagedExecutable || this._pythonExecutable;
     const spawnArgs = this._packagedExecutable ? [] : [this._bridgeScriptPath];
+    const spawnCwd = this._packagedExecutable
+      ? path.dirname(this._packagedExecutable)
+      : this._repoRoot;
 
     const child = this._spawnFn(spawnCommand, spawnArgs, {
-      cwd: this._repoRoot,
+      cwd: spawnCwd,
       shell: false,
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],

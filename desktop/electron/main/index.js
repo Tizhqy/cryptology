@@ -36,16 +36,27 @@ function emitToRenderer(eventEnvelope) {
   }
 }
 
+function resolveWritableAppRoot() {
+  if (app.isPackaged) {
+    return path.join(app.getPath("downloads"), "CryptologySecurityLab");
+  }
+  return path.resolve(__dirname, "..", "..", "..");
+}
+
 function createAdapterForMode(mode) {
   if (mode === "mock") {
     return new MockIpcBridge({ onEvent: emitToRenderer });
   }
-  return new PythonIpcBridge({
+  const bridgeOptions = {
     onEvent: emitToRenderer,
     onStderr: (line) => {
       process.stderr.write(`${line}\n`);
     },
-  });
+  };
+  if (app.isPackaged) {
+    bridgeOptions.downloadsRoot = path.join(resolveWritableAppRoot(), "downloads");
+  }
+  return new PythonIpcBridge(bridgeOptions);
 }
 
 function resolveBackendAdapter() {
@@ -198,8 +209,8 @@ function registerIpcHandlers() {
         reason: "Only saved .pdf, .csv, or .json paths can be revealed.",
       };
     }
-    const repoRoot = path.resolve(__dirname, "..", "..", "..");
-    const resolvedPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(repoRoot, rawPath);
+    const baseRoot = resolveWritableAppRoot();
+    const resolvedPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(baseRoot, rawPath);
     if (!fs.existsSync(resolvedPath)) {
       return { revealed: false, reason: "Saved file does not exist on disk.", resolvedPath };
     }

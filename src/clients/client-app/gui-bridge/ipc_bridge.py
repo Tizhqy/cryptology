@@ -33,9 +33,11 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _load_manual_aes_module() -> Any:
-    manual_aes_path = REPO_ROOT / "experiments" / "manual_aes" / "mehmet_aes.py"
-    spec = importlib.util.spec_from_file_location("cryptology_manual_aes_bench", manual_aes_path)
+def _load_manual_aes_module(filename: str = "mehmet_aes.py") -> Any:
+    manual_aes_path = REPO_ROOT / "experiments" / "manual_aes" / filename
+    spec = importlib.util.spec_from_file_location(
+        f"cryptology_manual_aes_{filename.replace('.', '_')}", manual_aes_path
+    )
     if spec is None or spec.loader is None:
         raise ImportError(f"Unable to load manual AES module from {manual_aes_path}")
     module = importlib.util.module_from_spec(spec)
@@ -320,9 +322,11 @@ class JsonLinesIpcBridge:
         if len(key) != 16:
             raise ValueError("key_hex must decode to exactly 16 bytes")
 
-        manual_aes = _load_manual_aes_module()
+        manual_aes = _load_manual_aes_module("mehmet_aes.py")
+        yusuf_aes = _load_manual_aes_module("yusuf_aes.py")
         with Stopwatch() as manual_timer:
-            manual_out = manual_aes.encrypt_block(plaintext, key, 128)
+            manual_out = yusuf_aes.encrypt_block(plaintext, key)
+        mehmet_out = manual_aes.encrypt_block(plaintext, key, 128)
         with Stopwatch() as lib_timer:
             lib_out = manual_aes.library_aes_encrypt(plaintext, key, 128)
 
@@ -330,8 +334,9 @@ class JsonLinesIpcBridge:
             "aes_test_result",
             {
                 "manual_hex": manual_out.hex(),
+                "mehmet_manual_hex": mehmet_out.hex(),
                 "library_hex": lib_out.hex(),
-                "match": manual_out == lib_out,
+                "match": (manual_out == lib_out) and (mehmet_out == lib_out),
                 "manual_ms": round(manual_timer.elapsed_ms, 4),
                 "library_ms": round(lib_timer.elapsed_ms, 4),
             },

@@ -24,7 +24,7 @@ TCP is a byte stream; every application frame uses length-prefixed framing:
    - Messages (`text`) and PDF chunks (`file_start`, `file_chunk`, `file_complete`) are transmitted in plaintext for Wireshark baseline inspection.
    - Server prints plaintext text and saves plaintext PDF under `received/` before forwarding to the peer.
 2. **`secure` mode**:
-   - Requires a valid `key_exchange` algorithm (`rsa-oaep`, `dh-2048`, and planned `ecdh`, `ml-kem-768`).
+   - Requires a valid `key_exchange` algorithm (`rsa-oaep`, `dh-2048`, `ecdh`, or `ml-kem-768` — all 4 active).
    - **No automatic downgrade**: A server running in `secure` mode rejects `insecure` registration; a client configured for `secure` mode aborts immediately if the server responds with `mode != "secure"` or a mismatched `key_exchange` algorithm.
    - All `text`, `file_start`, `file_chunk`, `file_complete`, and `delivery_ack` frames MUST be AES-128-GCM encrypted. Unencrypted application frames are rejected with `ProtocolError`.
 

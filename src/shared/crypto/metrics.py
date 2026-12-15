@@ -17,15 +17,15 @@ def _utc_now_iso() -> str:
 
 
 class Stopwatch:
-    """High-resolution monotonic stopwatch reporting elapsed milliseconds."""
+    """High-resolution monotonic stopwatch powered by time.perf_counter_ns()."""
 
     def __init__(self) -> None:
-        self._start: float = time.perf_counter()
-        self._elapsed_ms: float | None = None
+        self._start_ns: int = time.perf_counter_ns()
+        self._elapsed_ns: int | None = None
 
     def __enter__(self) -> Stopwatch:
-        self._start = time.perf_counter()
-        self._elapsed_ms = None
+        self._start_ns = time.perf_counter_ns()
+        self._elapsed_ns = None
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
@@ -33,16 +33,21 @@ class Stopwatch:
 
     def stop(self) -> float:
         """Stop the stopwatch (if running) and return elapsed milliseconds."""
-        if self._elapsed_ms is None:
-            self._elapsed_ms = (time.perf_counter() - self._start) * 1000.0
-        return self._elapsed_ms
+        if self._elapsed_ns is None:
+            self._elapsed_ns = time.perf_counter_ns() - self._start_ns
+        return self._elapsed_ns / 1_000_000.0
+
+    @property
+    def elapsed_ns(self) -> int:
+        """Return final elapsed nanoseconds if stopped, or current elapsed ns if running."""
+        if self._elapsed_ns is not None:
+            return self._elapsed_ns
+        return time.perf_counter_ns() - self._start_ns
 
     @property
     def elapsed_ms(self) -> float:
         """Return final elapsed milliseconds if stopped, or current elapsed time if running."""
-        if self._elapsed_ms is not None:
-            return self._elapsed_ms
-        return (time.perf_counter() - self._start) * 1000.0
+        return self.elapsed_ns / 1_000_000.0
 
 
 @dataclass(frozen=True)

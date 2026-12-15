@@ -1,0 +1,5 @@
+method,sample_count,failed_attempts,retry_count,avg_server_key_generation_ms,avg_client_key_generation_ms,avg_key_generation_ms,avg_key_exchange_ms,min_key_exchange_ms,max_key_exchange_ms,avg_bytes_sent,avg_bytes_received,avg_network_bytes,avg_estimated_wireshark_bytes,rtt_included
+rsa-oaep,10,0,0,28.6943,0.003,28.6974,1.5077,1.1692,1.8533,361.0,952.0,1313.0,1637.0,True
+dh-2048,10,0,0,0.2693,0.2796,0.5488,56.1009,52.6306,60.6023,360.0,755.0,1115.0,1439.0,True
+ecdh,10,0,0,0.0619,0.0195,0.0814,0.6384,0.5726,0.769,165.0,557.0,722.0,1046.0,True
+ml-kem-768,10,0,0,0.9644,0.0375,1.0018,1.393,0.4592,8.9996,1196.0,1690.0,2886.0,3210.0,True

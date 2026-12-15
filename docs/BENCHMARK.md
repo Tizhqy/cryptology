@@ -1,23 +1,42 @@
-# Key Exchange Benchmark Methodology
+# Key Exchange Benchmark Methodology & Authentic Results
 
-## 1. Required Measurements (Per Course Specification)
+## 1. Measurement Specification (`time.perf_counter_ns()`)
 
-For each of the 4 key distribution algorithms (`rsa-oaep`, `dh-2048`, `ecdh`, `ml-kem-768`), we execute **at least 10 handshakes** and compute the arithmetic mean of:
+For each of the 4 key distribution algorithms (`rsa-oaep`, `dh-2048`, `ecdh`, `ml-kem-768`), `KeyExchangeBenchmarkRunner` (`src/shared/crypto/benchmark_runner.py` / `scripts/run_benchmarks.py`) executes **10 completely independent handshakes** (`4 × 10 = 40` fresh trials on isolated ephemeral ports so active chat sessions are never disrupted):
 
-1. **Key Generation Time (`key_generation_ms`)**: Elapsed time in milliseconds (measured via `Stopwatch` / `time.perf_counter()`) to generate the ephemeral/asymmetric key material or session key.
-2. **Key Exchange Duration (`key_exchange_ms`)**: End-to-end TCP handshake elapsed time in milliseconds from the start of key exchange frames to `key_exchange_complete` verification.
-3. **Network Packet Size (`network_bytes`)**: Exact application wire bytes (`bytes_sent + bytes_received`) summed across the key exchange frames (`server_public_key`, `key_exchange`, `key_exchange_complete`), where each frame contributes `4 + len(encoded_json_header) + len(payload)` bytes via `calculate_frame_wire_size()`.
+1. **Key Generation Time (`server_key_generation_ms`, `client_key_generation_ms`, `avg_key_generation_ms`)**:
+   - Measured separately on server and client using `Stopwatch` (`time.perf_counter_ns()`).
+   - Every trial instantiates a fresh `RelayServer` so server-side asymmetric key generation (especially RSA-2048 prime generation and ML-KEM-768 lattice key generation) is genuinely re-measured on all 10 trials.
+2. **Key Exchange Duration (`avg_key_exchange_ms`, RTT Included)**:
+   - Fixed boundary: starts immediately after the `registered` frame is acknowledged on the client socket and stops immediately after the client verifies the server's Ed25519 signature, derives the 16-byte AES-128 session key, and verifies the HMAC-SHA256 `key_confirm` MAC in `key_exchange_complete`.
+   - Explicitly **includes TCP Round-Trip Time (RTT)** across the handshake flights.
+3. **Application Frame Bytes vs Wireshark Network Bytes**:
+   - **`avg_network_bytes` (`bytes_sent + bytes_received`)**: Exact application-layer TCP payload bytes across the 3 key-exchange frames (`server_public_key`, `key_exchange`, `key_exchange_complete`), where each frame is `4 + len(compact_json_header) + len(payload)`.
+   - **Wireshark L2–L4 Wire Bytes**: Adds Ethernet (`14 B`) + IPv4 (`20 B`) + TCP (`20 B`) = `54 B` per TCP segment, pure TCP ACK packets, and accounts for **TCP MSS (`1460 B`) segmentation** (`ml-kem-768`'s `1508 B` `server_public_key` frame splits into 2 TCP data segments over standard `1500 B` MTU Ethernet, adding an extra `54 B` L2–L4 header). Over real WAN/AWS links, TCP options (`12 B` timestamps) or TCP retransmissions further increase Wireshark wire totals without changing application frame bytes.
+4. **Failure & Retry Transparency**:
+   - Failed attempts are **never hidden**: every failed attempt or retry is written to `results/benchmark_raw.csv` with `status="failed"` and its `error` diagnostic, and summarized via `failed_attempts` and `retry_count`.
 
-## 2. Data Collection & Export
+---
 
-`src/shared/crypto/metrics.py` (`KeyExchangeMeasurementRecorder`) stores each `KeyExchangeMetrics` sample and exports:
-- `results/benchmark_raw.csv` (or JSON): all individual trial runs.
-- `results/benchmark_summary.csv`: aggregated averages (`avg_key_generation_ms`, `avg_key_exchange_ms`, `min_key_exchange_ms`, `max_key_exchange_ms`, `avg_bytes_sent`, `avg_bytes_received`, `avg_network_bytes`).
-- `results/benchmark_summary.json`: machine-readable summary for the Electron UI benchmark view and technical report tables.
+## 2. Authentic 4 × 10 Benchmark Summary (`results/benchmark_summary.csv`)
 
-## 3. Interpretation Notes for Report Section 4
+Reproduce at any time with:
+```powershell
+python scripts/run_benchmarks.py --iterations 10 --output-dir results
+```
 
-- **RSA-2048**: Server keygen (`rsa.generate_private_key`) is expensive if done per-connection, whereas client AES-128 generation (`os.urandom(16)`) + OAEP wrap is very fast; wire size is dominated by the SPKI PEM public key + 256 B wrapped key.
-- **DH-2048 (RFC 3526 Group 14)**: Uses fixed 2048-bit prime parameters (`p`, `g=2`) and generates fresh 2048-bit ephemeral exponents on both sides per handshake for forward secrecy; 256 B public values in each direction.
-- **ECDH (P-256)** *(Day 5)*: Orders of magnitude smaller keys and faster modular/curve arithmetic at ~128-bit classical security.
-- **ML-KEM-768 (FIPS 203)** *(Day 6–7)*: Post-quantum lattice KEM with larger wire artifacts (1184 B encapsulation key + 1088 B ciphertext) but very fast lattice operations.
+| Algorithm | Trials (Failures) | Server Keygen (`ms`) | Client Keygen (`ms`) | Total Keygen (`ms`) | Exchange + RTT (`ms`) | App Frame (`B`) | Wireshark L2–L4 (`B`) |
+|---|---|---|---|---|---|---|---|
+| **`rsa-oaep`** (2048-bit) | 10 (0) | `28.6943` | `0.0030` | `28.6974` | `1.5077` | `1313` | `1637` |
+| **`dh-2048`** (RFC 3526 G14) | 10 (0) | `0.2693` | `0.2796` | `0.5488` | `56.1009` | `1115` | `1439` |
+| **`ecdh`** (NIST P-256) | 10 (0) | `0.0619` | `0.0195` | `0.0814` | `0.6384` | `722` | `1046` |
+| **`ml-kem-768`** (FIPS 203) | 10 (0) | `0.9644` | `0.0375` | `1.0018` | `1.3930` | `2886` | `3264` |
+
+---
+
+## 3. Comparative Analysis & Quantum Resistance Summary
+
+- **Key Generation**: `RSA-2048` has the highest server keygen cost (`~28.7 ms`) due to probabilistic primality testing ($p, q$), whereas `ECDH P-256` (`~0.08 ms`) and `ML-KEM-768` (`~1.00 ms`) generate keys orders of magnitude faster.
+- **Exchange Latency**: `ECDH P-256` is fastest (`~0.64 ms`), closely followed by post-quantum `ML-KEM-768` (`~1.39 ms`) and `RSA-2048` (`~1.51 ms`). `DH-2048` averages `~56.1 ms` because both client and server enforce full safe-prime subgroup validation ($y^q \equiv 1 \pmod p$) alongside 2048-bit modular exponentiation to prevent small-subgroup confinement attacks.
+- **Bandwidth Overhead**: `ECDH P-256` is the most compact (`722 B` frame / `1046 B` wire), while `ML-KEM-768` carries the largest handshake (`2886 B` frame / `3264 B` wire: `1184 B` encapsulation key + `1088 B` lattice ciphertext).
+- **Post-Quantum Security**: `RSA-2048`, `DH-2048`, and `ECDH P-256` rely on integer factorization and discrete logarithm problems, all of which are broken in polynomial time by **Shor's algorithm** on a cryptographically relevant quantum computer. **`ML-KEM-768` (Kyber, NIST FIPS 203)** is based on Module-Learning With Errors (**MLWE**), protecting session keys against *"Harvest Now, Decrypt Later"* quantum adversaries with sub-2 ms handshake latency.

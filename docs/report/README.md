@@ -1,17 +1,11 @@
 # Report Workspace
 
-Rapor 6-10 sayfa hedefiyle su sirayi izler:
+Dr. Hakan AYDIN'ın proje föyündeki 11 zorunlu başlık sırasına göre tamamlanmış teknik rapor metni ve gerçek `4 × 10` ölçüm tabloları [`TEKNIK_RAPOR.md`](./TEKNIK_RAPOR.md) dosyasında yer alır:
 
-1. Kapak
-2. Giris
-3. Sistem Mimarisi
-4. Guvenli Mod Akisi
-5. Anahtar Dagitim Yontemleri
-6. Manuel AES
-7. Wireshark Analizi
-8. Sorunlar ve Cozumler
-9. Sonuc
-10. Gorev Dagilimi
-11. Ekler ve kaynakca
+- [`TEKNIK_RAPOR.md`](./TEKNIK_RAPOR.md): Kapak, 1. Giriş, 2. Sistem Mimarisi, 3. Güvenli Mod Akışı, 4. Anahtar Dağıtım Yöntemleri (`results/benchmark_summary.csv` gerçek verileri + kuantum dayanıklılığı analizi), 5. Manuel AES, 6. Wireshark Analizi, 7. Karşılaşılan Sorunlar ve Çözümler, 8. Sonuç, 9. Görev Dağılımı & GitHub Commit Özeti, Ekler ve Kaynakça.
+- [`../../experiments/manual_aes/MANUEL_AES_RAPORU.md`](../../experiments/manual_aes/MANUEL_AES_RAPORU.md): Kütüphanesiz AES-128 aşamalarının genişletilmiş matematiksel ek raporu.
 
-Olcum sonuclari `artifacts/measurements` altindan alinacak; tabloya 10-15 tekrar ortalamasi yazilacak. Gercek IP, private key veya hassas veri rapora konulmayacak.
+## PDF Çıktısı Alma (6–10 Sayfa)
+
+1. İki bilgisayarlı son Wireshark ekran görüntülerini (`Follow TCP Stream` — güvensiz açık metin ve güvenli şifreli akış) Bölüm 6'ya ekleyin.
+2. VS Code *Markdown PDF* eklentisi, Word veya `pandoc docs/report/TEKNIK_RAPOR.md -o Teknik_Rapor.pdf` komutuyla 6–10 sayfalık final PDF çıktısını üretin.

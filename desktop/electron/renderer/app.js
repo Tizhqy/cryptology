@@ -158,6 +158,8 @@
     aesMatchBadge: document.getElementById("aes-match-badge"),
     aesTimingText: document.getElementById("aes-timing-text"),
     aesManualHex: document.getElementById("aes-manual-hex"),
+    aesMehmetRow: document.getElementById("aes-mehmet-row"),
+    aesMehmetHex: document.getElementById("aes-mehmet-hex"),
     aesLibraryHex: document.getElementById("aes-library-hex"),
     conntestModal: document.getElementById("conntest-modal"),
     btnCloseConntest: document.getElementById("btn-close-conntest"),
@@ -789,14 +791,22 @@
     } else {
       rows.forEach((row) => {
         const tr = document.createElement("tr");
+        const keygenLabel =
+          row.avg_server_key_generation_ms !== null && row.avg_client_key_generation_ms !== null
+            ? `${row.avg_server_key_generation_ms.toFixed(2)} / ${row.avg_client_key_generation_ms.toFixed(2)}`
+            : row.avg_key_generation_ms.toFixed(3);
+        const wireEst =
+          row.avg_estimated_wireshark_bytes !== null
+            ? String(Math.round(row.avg_estimated_wireshark_bytes))
+            : `${Math.round(row.avg_network_bytes)} + ~324`;
         const cells = [
           row.method.toUpperCase(),
-          String(row.sample_count),
-          row.avg_key_generation_ms.toFixed(3),
+          `${row.sample_count} (${row.failed_attempts ?? 0})`,
+          keygenLabel,
           row.avg_key_exchange_ms.toFixed(3),
           `${row.min_key_exchange_ms.toFixed(2)} / ${row.max_key_exchange_ms.toFixed(2)}`,
-          `${Math.round(row.avg_bytes_sent)} / ${Math.round(row.avg_bytes_received)}`,
           String(Math.round(row.avg_network_bytes)),
+          wireEst,
         ];
         cells.forEach((val) => {
           const td = document.createElement("td");
@@ -925,6 +935,14 @@
         aes.lastResult.simulated_mock ? " (mock)" : ""
       }`;
       els.aesManualHex.textContent = aes.lastResult.manual_hex || "";
+      if (els.aesMehmetRow && els.aesMehmetHex) {
+        if (aes.lastResult.mehmet_manual_hex) {
+          els.aesMehmetHex.textContent = aes.lastResult.mehmet_manual_hex;
+          els.aesMehmetRow.classList.remove("hidden");
+        } else {
+          els.aesMehmetRow.classList.add("hidden");
+        }
+      }
       els.aesLibraryHex.textContent = aes.lastResult.library_hex || "";
     }
   }

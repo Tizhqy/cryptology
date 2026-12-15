@@ -181,13 +181,23 @@
           row.avg_network_bytes ?? row.network_bytes,
           avgBytesSent + avgBytesRecv
         );
-        const failedCount = toFiniteNumber(row.failed_count, 0);
-        const serverAvgKeyGen = toFiniteNumber(row.server_avg_key_generation_ms, null);
+        const failedCount = toFiniteNumber(row.failed_attempts ?? row.failed_count, 0);
+        const retryCount = toFiniteNumber(row.retry_count, 0);
+        const serverAvgKeyGen = toFiniteNumber(
+          row.avg_server_key_generation_ms ?? row.server_avg_key_generation_ms,
+          null
+        );
+        const clientAvgKeyGen = toFiniteNumber(row.avg_client_key_generation_ms, null);
+        const estimatedWireBytes = toFiniteNumber(row.avg_estimated_wireshark_bytes, null);
 
         return {
           method,
           role,
           sample_count: sampleCount,
+          failed_attempts: failedCount,
+          retry_count: retryCount,
+          avg_server_key_generation_ms: serverAvgKeyGen,
+          avg_client_key_generation_ms: clientAvgKeyGen,
           avg_key_generation_ms: avgKeyGen,
           avg_key_exchange_ms: avgKeyExch,
           min_key_exchange_ms: minKeyExch,
@@ -195,8 +205,10 @@
           avg_bytes_sent: avgBytesSent,
           avg_bytes_received: avgBytesRecv,
           avg_network_bytes: avgNetBytes,
+          avg_estimated_wireshark_bytes: estimatedWireBytes,
           failed_count: failedCount,
           server_avg_key_generation_ms: serverAvgKeyGen,
+          rtt_included: row.rtt_included !== undefined ? Boolean(row.rtt_included) : true,
           simulated_mock: Boolean(row.simulated_mock ?? payloadSimulated),
         };
       });
@@ -223,6 +235,10 @@
       "avg_bytes_received",
       "avg_network_bytes",
       "simulated_mock",
+      "avg_server_key_generation_ms",
+      "avg_client_key_generation_ms",
+      "failed_attempts",
+      "avg_estimated_wireshark_bytes",
     ];
     const rows = normalizeBenchmarkRows(benchmarkPayload);
     const lines = [header.join(",")];

@@ -267,6 +267,8 @@
           activeConversationId,
           searchQuery,
           lastError,
+          lastBenchmarkResult: benchmark.lastResult ? sanitizePayload(benchmark.lastResult) : null,
+          lastAesTestResult: aesTest.lastResult ? sanitizePayload(aesTest.lastResult) : null,
           conversations: {
             peer: {
               ...conversations.peer,

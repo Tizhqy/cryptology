@@ -332,12 +332,12 @@
           <thead>
             <tr>
               <th>Yöntem</th>
-              <th>Örnek</th>
-              <th>KeyGen (ms)</th>
-              <th>KeyExch Ort (ms)</th>
+              <th>Örnek (Hata)</th>
+              <th>Sunucu / İstemci KeyGen (ms)</th>
+              <th>Değişim+RTT (ms)</th>
               <th>Min / Max (ms)</th>
-              <th>Gönderilen / Alınan (B)</th>
-              <th>Toplam Ağ (B)</th>
+              <th>Frame (B)</th>
+              <th>Wireshark Tahm. (B)</th>
             </tr>
           </thead>
           <tbody id="benchmark-table-body">
@@ -469,6 +469,10 @@
         <div class="hex-pair">
           <span class="hex-label">Manuel AES Çıktısı</span>
           <code id="aes-manual-hex" class="hex-code"></code>
+        </div>
+        <div id="aes-mehmet-row" class="hex-pair hidden">
+          <span class="hex-label">Mehmet Manuel AES Çıktısı</span>
+          <code id="aes-mehmet-hex" class="hex-code"></code>
         </div>
         <div class="hex-pair">
           <span class="hex-label">Kütüphane AES Çıktısı</span>

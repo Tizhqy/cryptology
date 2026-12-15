@@ -23,7 +23,7 @@ from application.client_core import ClientCore  # noqa: E402
 from server.relay import RelayServer  # noqa: E402
 from shared.crypto import (  # noqa: E402
     SUPPORTED_KEY_EXCHANGE_METHODS,
-    KeyExchangeMeasurementRecorder,
+    KeyExchangeBenchmarkRunner,
     Stopwatch,
 )
 from shared.protocol.handshake import MODE_INSECURE, MODE_SECURE  # noqa: E402
@@ -33,9 +33,11 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _load_manual_aes_module() -> Any:
-    manual_aes_path = REPO_ROOT / "experiments" / "manual_aes" / "mehmet_aes.py"
-    spec = importlib.util.spec_from_file_location("cryptology_manual_aes_bench", manual_aes_path)
+def _load_manual_aes_module(filename: str = "mehmet_aes.py") -> Any:
+    manual_aes_path = REPO_ROOT / "experiments" / "manual_aes" / filename
+    spec = importlib.util.spec_from_file_location(
+        f"cryptology_manual_aes_{filename.replace('.', '_')}", manual_aes_path
+    )
     if spec is None or spec.loader is None:
         raise ImportError(f"Unable to load manual AES module from {manual_aes_path}")
     module = importlib.util.module_from_spec(spec)
@@ -285,62 +287,27 @@ class JsonLinesIpcBridge:
             raise ValueError("iterations must be >= 1")
 
         results_dir = Path(str(payload.get("results_dir", REPO_ROOT / "results")))
-        recorder = KeyExchangeMeasurementRecorder()
-
-        with contextlib.redirect_stdout(self._err), tempfile.TemporaryDirectory() as tmp_dir:
-            tmp_path = Path(tmp_dir)
-            for alg in algorithms:
-                relay = RelayServer(
-                    "127.0.0.1",
-                    0,
-                    self.DEFAULT_MAX_FILE_SIZE,
-                    self.DEFAULT_CHUNK_SIZE,
-                    tmp_path / f"received-{alg}",
-                    mode=MODE_SECURE,
-                    key_exchange=alg,
-                )
-                relay.start()
-                fp = relay.identity_fingerprint()
-                settings = self._build_client_settings("127.0.0.1", relay.port, "client-a")
-                bench_client = ClientCore(
-                    settings,
-                    MODE_SECURE,
-                    str(tmp_path / f"dl-{alg}"),
-                    key_exchange=alg,
-                    pinned_server_fingerprint=fp,
-                    silent=True,
-                    log_fn=self._log_stderr,
-                )
-                try:
-                    for _ in range(iterations):
-                        bench_client.connect()
-                        if bench_client.last_handshake_metrics is not None:
-                            recorder.record(bench_client.last_handshake_metrics)
-                        bench_client.close()
-                    for srv_metric in relay.handshake_recorder.records:
-                        recorder.record(srv_metric)
-                finally:
-                    bench_client.close()
-                    relay.stop()
-
-        raw_csv_path = recorder.export_raw_csv(results_dir / "benchmark_raw.csv")
-        summary_csv_path = recorder.export_summary_csv(
-            results_dir / "benchmark_summary.csv",
-            role="client",
+        runner = KeyExchangeBenchmarkRunner(
+            algorithms=algorithms,
+            iterations=iterations,
+            max_retries_per_trial=1,
         )
-        summary_json_path = recorder.export_summary_json(
-            results_dir / "benchmark_summary.json",
-            role="client",
-        )
-        client_summary = recorder.summarize(role="client")
+        records = runner.run()
+        exported = runner.export_all(results_dir)
+        summary_rows = runner.summarize()
+
         self._emit(
             "benchmark_result",
             {
                 "iterations": iterations,
-                "results": client_summary,
-                "raw_path": str(raw_csv_path),
-                "summary_csv_path": str(summary_csv_path),
-                "summary_json_path": str(summary_json_path),
+                "timer_source": "time.perf_counter_ns",
+                "total_attempts": len(records),
+                "failed_attempts": sum(1 for r in records if r.status != "ok"),
+                "simulated_mock": False,
+                "results": summary_rows,
+                "raw_path": str(exported["raw_csv"]),
+                "summary_csv_path": str(exported["summary_csv"]),
+                "summary_json_path": str(exported["summary_json"]),
             },
             command_id=command_id,
         )
@@ -355,9 +322,11 @@ class JsonLinesIpcBridge:
         if len(key) != 16:
             raise ValueError("key_hex must decode to exactly 16 bytes")
 
-        manual_aes = _load_manual_aes_module()
+        manual_aes = _load_manual_aes_module("mehmet_aes.py")
+        yusuf_aes = _load_manual_aes_module("yusuf_aes.py")
         with Stopwatch() as manual_timer:
-            manual_out = manual_aes.encrypt_block(plaintext, key, 128)
+            manual_out = yusuf_aes.encrypt_block(plaintext, key)
+        mehmet_out = manual_aes.encrypt_block(plaintext, key, 128)
         with Stopwatch() as lib_timer:
             lib_out = manual_aes.library_aes_encrypt(plaintext, key, 128)
 
@@ -365,8 +334,9 @@ class JsonLinesIpcBridge:
             "aes_test_result",
             {
                 "manual_hex": manual_out.hex(),
+                "mehmet_manual_hex": mehmet_out.hex(),
                 "library_hex": lib_out.hex(),
-                "match": manual_out == lib_out,
+                "match": (manual_out == lib_out) and (mehmet_out == lib_out),
                 "manual_ms": round(manual_timer.elapsed_ms, 4),
                 "library_ms": round(lib_timer.elapsed_ms, 4),
             },

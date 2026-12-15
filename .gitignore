@@ -49,6 +49,8 @@ downloads/
 *.log
 *.pcap
 *.pcapng
+!captures/*.pcapng
+!captures/**/*.pcapng
 *.dump
 
 # Generated documentation and reports

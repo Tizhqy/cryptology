@@ -323,19 +323,27 @@ class MockIpcBridge {
     const results = algorithms.map((alg) => {
       const profile = MOCK_HANDSHAKE_PROFILES[alg];
       const totalNetwork = profile.bytes_sent + profile.bytes_received;
+      const serverKeyGenMs = alg === "rsa-oaep" ? 42.5 : profile.key_generation_ms;
+      const clientKeyGenMs = profile.key_generation_ms;
       return {
         method: alg,
         role: "client",
         sample_count: iterations,
-        avg_key_generation_ms: profile.key_generation_ms,
+        failed_attempts: 0,
+        retry_count: 0,
+        avg_server_key_generation_ms: serverKeyGenMs,
+        avg_client_key_generation_ms: clientKeyGenMs,
+        avg_key_generation_ms: Number((serverKeyGenMs + clientKeyGenMs).toFixed(4)),
         avg_key_exchange_ms: profile.key_exchange_ms,
         min_key_exchange_ms: Number((profile.key_exchange_ms * 0.85).toFixed(4)),
         max_key_exchange_ms: Number((profile.key_exchange_ms * 1.18).toFixed(4)),
         avg_bytes_sent: profile.bytes_sent,
         avg_bytes_received: profile.bytes_received,
         avg_network_bytes: totalNetwork,
+        avg_estimated_wireshark_bytes: totalNetwork + 324,
         total_bytes_sent: profile.bytes_sent * iterations,
         total_network_bytes: totalNetwork * iterations,
+        rtt_included: true,
         simulated_mock: true,
       };
     });
@@ -343,6 +351,10 @@ class MockIpcBridge {
     this._emit(
       IPC_EVENTS.BENCHMARK_RESULT,
       {
+        iterations,
+        timer_source: "mock",
+        total_attempts: iterations * algorithms.length,
+        failed_attempts: 0,
         results,
         simulated_mock: true,
         raw_path: null,

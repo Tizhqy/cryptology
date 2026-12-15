@@ -50,8 +50,12 @@
 
   function normalizeSettings(raw = {}) {
     const mode = raw.mode === "insecure" ? "insecure" : "secure";
+    const host =
+      raw.host === undefined || raw.host === null
+        ? "127.0.0.1"
+        : String(raw.host).trim();
     return {
-      host: String(raw.host || "127.0.0.1").trim(),
+      host,
       port: Number(raw.port || 5050),
       client_id: raw.client_id === "client-b" ? "client-b" : "client-a",
       mode,
@@ -120,7 +124,6 @@
     const inspectorEvents = [];
 
     const peer = peerInfoFor(settings.client_id);
-    const nowIso = new Date().toISOString();
 
     const conversations = {
       peer: {
@@ -129,22 +132,7 @@
         initials: peer.initials,
         avatarClass: "avatar-peer",
         unreadCount: 0,
-        messages: [
-          {
-            id: "seed-1",
-            kind: "system",
-            text: "Mock arayüz hazır. Bağlantı Ayarları'ndan oturumu başlatabilir veya sol alttan olay simüle edebilirsiniz.",
-            time: formatTimeHHMM(nowIso),
-          },
-          {
-            id: "seed-2",
-            kind: "incoming",
-            sender_id: peer.peerId,
-            text: "Selam! AWS EC2 relay testi için hazır olduğunda mesaj veya PDF gönderebilirsin.",
-            encrypted: true,
-            time: formatTimeHHMM(nowIso),
-          },
-        ],
+        messages: [],
       },
       system: {
         id: "system",
@@ -152,14 +140,7 @@
         initials: "SL",
         avatarClass: "avatar-system",
         unreadCount: 0,
-        messages: [
-          {
-            id: "sys-seed-1",
-            kind: "system",
-            text: "Oturum durum geçişleri, el sıkışma özetleri ve bağlantı bildirimleri bu kanalda tutulur.",
-            time: formatTimeHHMM(nowIso),
-          },
-        ],
+        messages: [],
       },
     };
 

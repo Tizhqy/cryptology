@@ -8,13 +8,72 @@
 (function () {
   const { createChatStore } = window.ChatStore;
   const LabTools = window.LabTools;
-  const store = createChatStore({
-    host: "127.0.0.1",
-    port: 5050,
-    client_id: "client-a",
-    mode: "secure",
-    algorithm: "ml-kem-768",
-  });
+  const SETTINGS_STORAGE_KEY = "cryptology.connectionSettings";
+  const THEME_STORAGE_KEY = "cryptology.theme";
+  const THEME_ICONS = { night: "🌙", tinted: "🌌", day: "☀️" };
+  const THEME_SHORT_NAMES = { night: "Gece", tinted: "Tinted", day: "Gündüz" };
+
+  function loadSavedSettings() {
+    const defaults = {
+      host: "",
+      port: 5050,
+      client_id: "client-a",
+      mode: "secure",
+      algorithm: "ml-kem-768",
+      pinned_fingerprint: "",
+    };
+    try {
+      const raw = window.localStorage
+        ? window.localStorage.getItem(SETTINGS_STORAGE_KEY)
+        : null;
+      if (!raw) {
+        return defaults;
+      }
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") {
+        return defaults;
+      }
+      return {
+        host: typeof parsed.host === "string" ? parsed.host.trim() : "",
+        port: Number(parsed.port || 5050),
+        client_id: parsed.client_id === "client-b" ? "client-b" : "client-a",
+        mode: parsed.mode === "insecure" ? "insecure" : "secure",
+        algorithm:
+          typeof parsed.algorithm === "string" && parsed.algorithm
+            ? parsed.algorithm
+            : "ml-kem-768",
+        pinned_fingerprint:
+          typeof parsed.pinned_fingerprint === "string"
+            ? parsed.pinned_fingerprint.trim()
+            : "",
+      };
+    } catch (_err) {
+      return defaults;
+    }
+  }
+
+  function saveSettings(settings) {
+    try {
+      if (!window.localStorage || !settings) {
+        return;
+      }
+      window.localStorage.setItem(
+        SETTINGS_STORAGE_KEY,
+        JSON.stringify({
+          host: settings.host || "",
+          port: Number(settings.port || 5050),
+          client_id: settings.client_id === "client-b" ? "client-b" : "client-a",
+          mode: settings.mode === "insecure" ? "insecure" : "secure",
+          algorithm: settings.algorithm || "ml-kem-768",
+          pinned_fingerprint: settings.pinned_fingerprint || "",
+        })
+      );
+    } catch (_err) {
+      // Ignore storage errors
+    }
+  }
+
+  const store = createChatStore(loadSavedSettings());
 
   const bridge = window.cryptologyBridge || createBrowserPreviewShim();
   let uiCmdSeq = 1;
@@ -23,10 +82,6 @@
   let activeTheme = "night";
   let lastRenderedConvId = null;
   const seenMessageKeys = new Set();
-
-  const THEME_STORAGE_KEY = "cryptology.theme";
-  const THEME_ICONS = { night: "🌙", tinted: "🌌", day: "☀️" };
-  const THEME_SHORT_NAMES = { night: "Gece", tinted: "Tinted", day: "Gündüz" };
 
   const els = {
     appShell: document.getElementById("app-shell"),
@@ -171,7 +226,7 @@
         return { accepted: true };
       },
       async pickPdfFile() {
-        return { canceled: false, filePath: "C:\\lab\\ornek_rapor.pdf" };
+        return { canceled: false, filePath: "C:\\ornek.pdf" };
       },
       async sendFile(filePath) {
         if (!connected) {
@@ -250,15 +305,15 @@
           emit("message_received", {
             sender_id: peerId,
             message_id: `mock-in-${Date.now()}`,
-            text: "Mock gelen mesaj: Kripto oturumu ve kanal doğrulaması başarılı.",
+            text: "Örnek gelen mesaj (önizleme).",
             encrypted: activeCfg?.mode !== "insecure",
           });
         } else if (scenario === "incoming_pdf") {
           emit("file_received", {
             sender_id: peerId,
             file_id: `mock-pdf-${Date.now()}`,
-            file_name: "kriptoloji_deney_sonucu.pdf",
-            saved_path: "downloads/kriptoloji_deney_sonucu.pdf",
+            file_name: "ornek_belge.pdf",
+            saved_path: "downloads/ornek_belge.pdf",
             sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
             file_size: 18432,
             encrypted: activeCfg?.mode !== "insecure",
@@ -543,12 +598,27 @@
     let hasNewMessage = false;
 
     els.chatMessages.textContent = "";
-    const divider = document.createElement("div");
-    divider.className = "date-divider";
-    const dividerSpan = document.createElement("span");
-    dividerSpan.textContent = "Bugün";
-    divider.appendChild(dividerSpan);
-    els.chatMessages.appendChild(divider);
+    if (!activeConv.messages.length) {
+      const emptyBox = document.createElement("div");
+      emptyBox.className = "chat-empty-state";
+      const emptyTitle = document.createElement("div");
+      emptyTitle.className = "chat-empty-title";
+      emptyTitle.textContent = isSystemTab ? "Henüz oturum kaydı yok" : "Henüz mesaj yok";
+      const emptyDesc = document.createElement("div");
+      emptyDesc.className = "chat-empty-desc";
+      emptyDesc.textContent = isSystemTab
+        ? "Bağlantı, el sıkışma, benchmark ve manuel AES olayları burada listelenir."
+        : "Bağlantı Ayarları'ndan (Ctrl+,) sunucuya bağlanarak mesaj veya PDF gönderebilirsiniz.";
+      emptyBox.append(emptyTitle, emptyDesc);
+      els.chatMessages.appendChild(emptyBox);
+    } else {
+      const divider = document.createElement("div");
+      divider.className = "date-divider";
+      const dividerSpan = document.createElement("span");
+      dividerSpan.textContent = "Bugün";
+      divider.appendChild(dividerSpan);
+      els.chatMessages.appendChild(divider);
+    }
 
     activeConv.messages.forEach((msg) => {
       const msgKey = `${activeConv.id}:${msg.id}`;
@@ -1387,6 +1457,7 @@
     };
 
     const { settings, needsReconnect } = store.prepareSettingsUpdate(candidate);
+    saveSettings(settings);
     store.setConnectingState(true, Boolean(needsReconnect));
     renderAll();
     if (needsReconnect && !backendChanged) {

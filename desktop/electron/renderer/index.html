@@ -48,26 +48,12 @@
       <div id="sidebar-connection-bar" class="connection-banner status-disconnected">
         <span id="connection-dot" class="status-dot"></span>
         <div class="connection-banner-text">
-          <strong id="connection-identity">client-a</strong>
+          <strong id="connection-identity">İstemci</strong>
           <span id="connection-summary">Bağlı değil · Ayarları yapılandırın</span>
         </div>
       </div>
 
-      <ul id="conversation-list" class="conversation-list" role="listbox">
-        <!-- Populated dynamically by renderer/app.js (with static fallback preview) -->
-        <li class="conversation-item active" data-chat-id="peer">
-          <div class="avatar avatar-peer">CB</div>
-          <div class="conversation-meta">
-            <div class="conversation-top-row">
-              <span class="conversation-title">Client B</span>
-              <span class="conversation-time">22:15</span>
-            </div>
-            <div class="conversation-bottom-row">
-              <span class="conversation-preview">Uçtan uca oturum hazır, mesaj bekliyor...</span>
-            </div>
-          </div>
-        </li>
-      </ul>
+      <ul id="conversation-list" class="conversation-list" role="listbox"></ul>
 
       <footer id="mock-simulator-footer" class="sidebar-footer">
         <span class="mock-toolbar-label">Mock Olay Simülatörü</span>
@@ -98,11 +84,11 @@
           >
             &#9776;
           </button>
-          <div id="active-chat-avatar" class="avatar avatar-peer">CB</div>
+          <div id="active-chat-avatar" class="avatar avatar-peer">--</div>
           <div class="chat-peer-text">
-            <h1 id="active-chat-title" class="chat-peer-title">Client B</h1>
+            <h1 id="active-chat-title" class="chat-peer-title">Sohbet</h1>
             <p id="active-chat-subtitle" class="chat-peer-subtitle">
-              Relay üzerinden eşleşmeye hazır
+              Bağlantı bekleniyor
             </p>
           </div>
         </div>
@@ -179,9 +165,7 @@
         </div>
       </div>
 
-      <section id="chat-messages" class="chat-messages" aria-live="polite">
-        <div class="date-divider"><span>Bugün</span></div>
-      </section>
+      <section id="chat-messages" class="chat-messages" aria-live="polite"></section>
 
       <div id="offline-notice-bar" class="offline-notice-bar">
         <span>Çevrimdışı moddasınız — Mesaj veya PDF göndermek için sunucuya bağlanın.</span>
@@ -246,7 +230,7 @@
         <div class="form-row-two">
           <label class="form-field">
             <span>Sunucu IP / Host</span>
-            <input type="text" id="input-host" value="127.0.0.1" required />
+            <input type="text" id="input-host" value="" placeholder="Sunucu IP (örn. 127.0.0.1 veya AWS IP)" required />
           </label>
           <label class="form-field">
             <span>TCP Port</span>

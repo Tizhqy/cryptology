@@ -5,7 +5,7 @@ const test = require("node:test");
 
 const { createChatStore, shouldReconnect } = require("../renderer/chat-store");
 
-test("ChatStore initializes Telegram-like peer and system conversations with mock starter messages", () => {
+test("ChatStore initializes Telegram-like peer and system conversations cleanly empty", () => {
   const store = createChatStore({
     host: "127.0.0.1",
     port: 5050,
@@ -18,7 +18,8 @@ test("ChatStore initializes Telegram-like peer and system conversations with moc
   assert.equal(state.activeConversationId, "peer");
   assert.equal(state.conversations.peer.title, "Client B");
   assert.equal(state.conversations.peer.initials, "CB");
-  assert.ok(state.conversations.peer.messages.length >= 2);
+  assert.equal(state.conversations.peer.messages.length, 0);
+  assert.equal(state.conversations.system.messages.length, 0);
   assert.equal(store.getVisibleConversations().length, 2);
 
   store.setSearchQuery("Günlüğü");

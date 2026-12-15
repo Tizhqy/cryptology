@@ -41,3 +41,20 @@ Send the **exact same synthetic text** and **exact same synthetic PDF** in every
    - Confirm handshake headers (`register`, `registered`, `server_public_key`, `key_exchange`, `key_exchange_complete`) are present.
    - Confirm `text`, `file_start`, `file_chunk`, `file_complete` headers show `"encrypted":true,"seq":...` while payloads contain random-looking bytes (no readable message text or `%PDF-`).
    - Confirm `client-a -> server` ciphertext differs from `server -> client-b` ciphertext (distinct per-client AES-128 keys and nonces).
+
+## 4. Automated `.pcapng` & Handshake Byte Overhead Analyzer
+
+Run `scripts/analyze_wireshark_captures.py` to inspect all `.pcapng` files in `captures/` and compare application frame sizes against Ethernet/IPv4/TCP Wireshark wire bytes:
+
+```powershell
+python scripts/analyze_wireshark_captures.py
+```
+
+| Method | `server_public_key` (`B`) | `key_exchange` (`B`) | `key_exchange_complete` (`B`) | App Frame Total (`B`) | TCP Data Segments (`MSS=1460`) | L2–L4 Headers + ACKs (`B`) | Wireshark Handshake Wire (`B`) |
+|---|---|---|---|---|---|---|---|
+| `rsa-oaep` | 778 | 361 | 174 | **1313** | 3 | 324 | **1637** |
+| `dh-2048` | 580 | 361 | 174 | **1115** | 3 | 324 | **1439** |
+| `ecdh` | 389 | 159 | 174 | **722** | 3 | 324 | **1046** |
+| `ml-kem-768` | 1508 | 1204 | 174 | **2886** | 4 *(split > 1460 MSS)* | 378 | **3264** |
+
+- **Empirical Baseline Verification (`captures/insecure-client.pcapng`)**: Contains `14` TCP port `5050` packets totaling `1554` captured wire bytes carrying `774` application frame bytes (`780 B` real L2–L4 Ethernet/IPv4/TCP + SYN/SYN-ACK option & ACK/FIN overhead, confirming the exact `54 B/packet + 24 B SYN options` protocol model).

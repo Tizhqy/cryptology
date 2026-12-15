@@ -10,6 +10,8 @@ const CHANNELS = Object.freeze({
   MOCK_SCENARIO: "cryptology:mock-scenario",
   BACKEND_INFO: "cryptology:backend-info",
   SWITCH_BACKEND: "cryptology:switch-backend",
+  SAVE_EXPORT: "cryptology:save-export",
+  TEST_CONNECTION: "cryptology:test-connection",
 });
 
 let nextCommandCounter = 1;
@@ -39,6 +41,8 @@ const cryptologyBridge = Object.freeze({
   runAesTest: (options = {}) => sendCommand("run_aes_test", options),
   pickPdfFile: () => ipcRenderer.invoke(CHANNELS.PICK_PDF),
   revealFile: (savedPath) => ipcRenderer.invoke(CHANNELS.REVEAL_FILE, { path: savedPath }),
+  saveExportFile: (options = {}) => ipcRenderer.invoke(CHANNELS.SAVE_EXPORT, options),
+  testConnection: (options = {}) => ipcRenderer.invoke(CHANNELS.TEST_CONNECTION, options),
   getBackendInfo: () => ipcRenderer.invoke(CHANNELS.BACKEND_INFO),
   switchBackend: (backendMode) =>
     ipcRenderer.invoke(CHANNELS.SWITCH_BACKEND, { backendMode }),

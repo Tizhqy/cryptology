@@ -35,6 +35,8 @@ const ELECTRON_CHANNELS = Object.freeze({
   MOCK_SCENARIO: "cryptology:mock-scenario",
   BACKEND_INFO: "cryptology:backend-info",
   SWITCH_BACKEND: "cryptology:switch-backend",
+  SAVE_EXPORT: "cryptology:save-export",
+  TEST_CONNECTION: "cryptology:test-connection",
 });
 
 const SECURITY_MODES = Object.freeze(["insecure", "secure"]);
@@ -54,6 +56,12 @@ const FORBIDDEN_SECRET_KEYS = new Set([
   "raw_key",
   "aes_key",
   "secret_key",
+  "ephemeral_private_key",
+  "encapsulation_secret",
+  "decapsulation_key",
+  "master_secret",
+  "hkdf_secret",
+  "signing_key",
 ]);
 
 const PEM_PRIVATE_PATTERN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;

@@ -10,6 +10,7 @@ const test = require("node:test");
 
 const { PythonIpcBridge, resolvePythonExecutable } = require("../main/python-bridge");
 const { createChatStore } = require("../renderer/chat-store");
+const { formatBenchmarkCsv } = require("../renderer/lab-tools");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 
@@ -298,6 +299,62 @@ test("End-to-end live smoke test: Electron PythonIpcBridge <-> client_bridge.py 
     }
     if (relayHandle) {
       await relayHandle.stop();
+    }
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("End-to-end live Python benchmark smoke test across all 4 key exchange algorithms", async () => {
+  const pythonExe = resolvePythonExecutable(REPO_ROOT);
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "cryptology-electron-bench-"));
+  const benchResultsDir = path.join(tmpRoot, "results");
+  const events = [];
+  const store = createChatStore();
+  let bridge = null;
+
+  try {
+    bridge = new PythonIpcBridge({
+      repoRoot: REPO_ROOT,
+      pythonExecutable: pythonExe,
+      downloadsRoot: path.join(tmpRoot, "downloads"),
+      onEvent: (ev) => {
+        events.push(ev);
+        store.applyIpcEvent(ev);
+      },
+      onStderr: () => {},
+    });
+
+    bridge.handleCommand({
+      id: "bench-live-1",
+      command: "run_benchmark",
+      payload: {
+        algorithms: ["rsa-oaep", "dh-2048", "ecdh", "ml-kem-768"],
+        iterations: 1,
+        results_dir: benchResultsDir,
+      },
+    });
+
+    const benchEvent = await waitForEvent(
+      events,
+      (e) => e.event === "benchmark_result" && e.command_id === "bench-live-1",
+      25000
+    );
+
+    assert.equal(benchEvent.payload.results.length, 4);
+    assert.equal(fs.existsSync(benchEvent.payload.summary_csv_path), true);
+    assert.equal(fs.existsSync(benchEvent.payload.summary_json_path), true);
+
+    const storeBench = store.getState().benchmark.lastResult;
+    assert.ok(storeBench);
+    const csv = formatBenchmarkCsv(storeBench);
+    const csvLines = csv.trim().split("\n");
+    assert.equal(csvLines.length, 5);
+    for (const alg of ["rsa-oaep", "dh-2048", "ecdh", "ml-kem-768"]) {
+      assert.ok(csv.includes(alg), `Expected CSV output to include ${alg}`);
+    }
+  } finally {
+    if (bridge) {
+      bridge.dispose();
     }
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

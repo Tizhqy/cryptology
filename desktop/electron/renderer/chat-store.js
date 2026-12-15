@@ -1,12 +1,18 @@
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require("./lab-tools"));
   } else {
-    root.ChatStore = factory();
+    root.ChatStore = factory(root.LabTools);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (LabTools) {
   "use strict";
 
+  const sanitizePayload =
+    LabTools && typeof LabTools.sanitizeInspectorValue === "function"
+      ? LabTools.sanitizeInspectorValue
+      : (val) => val;
+
+  const MAX_INSPECTOR_EVENTS = 300;
   let localSeq = 1;
 
   function peerInfoFor(clientId) {
@@ -79,6 +85,8 @@
     let connection = {
       connected: false,
       online: false,
+      connecting: false,
+      reconnecting: false,
       client_id: settings.client_id,
       mode: settings.mode,
       algorithm: settings.algorithm,
@@ -88,6 +96,28 @@
       peer_last_seen: null,
       metrics: null,
     };
+
+    let benchmark = {
+      running: false,
+      lastResult: null,
+      lastUpdatedUtc: null,
+      error: null,
+    };
+
+    let aesTest = {
+      running: false,
+      lastResult: null,
+      lastUpdatedUtc: null,
+      error: null,
+    };
+
+    let connectionTest = {
+      running: false,
+      lastProbe: null,
+      lastCheckedUtc: null,
+    };
+
+    const inspectorEvents = [];
 
     const peer = peerInfoFor(settings.client_id);
     const nowIso = new Date().toISOString();
@@ -178,11 +208,81 @@
       return null;
     }
 
+    function summarizeInspectorEvent(eventName, payload) {
+      switch (eventName) {
+        case "connected":
+          return `${payload.client_id || "client"} bağlandı (${payload.mode || "secure"}${
+            payload.algorithm ? ` · ${payload.algorithm}` : ""
+          })`;
+        case "status":
+          return payload.connected
+            ? `Durum: Çevrimiçi (${payload.client_id || ""})`
+            : "Durum: Çevrimdışı";
+        case "message_received":
+          return `${payload.sender_id || "peer"} -> metin alındı (${
+            payload.encrypted ? "şifreli" : "plaintext"
+          })`;
+        case "file_progress":
+          return `PDF ${payload.direction === "send" ? "gönderimi" : "alımı"}: %${Math.round(
+            Number(payload.percent || 0)
+          )} (${payload.file_name || "pdf"})`;
+        case "file_received":
+          return `PDF alındı & SHA-256 doğrulandı: ${payload.file_name || "pdf"}`;
+        case "ack":
+          return payload.ack_stage === "receiver_delivered"
+            ? `ACK: Alıcı doğrulaması (${payload.receiver_id || "peer"})`
+            : "ACK: Sunucu alımı";
+        case "benchmark_result": {
+          const count = Array.isArray(payload.results) ? payload.results.length : 0;
+          return `Benchmark tamamlandı (${count} yöntem${
+            payload.simulated_mock ? " · mock" : ""
+          })`;
+        }
+        case "aes_test_result":
+          return `Manuel AES testi: ${payload.match ? "Eşleşti" : "Farklı"}`;
+        case "error":
+          return `Hata [${payload.code || "ERROR"}]: ${payload.detail || ""}`;
+        default:
+          return `Olay: ${eventName}`;
+      }
+    }
+
+    function recordInspectorEvent(eventName, payload, ts, commandId) {
+      const safePayload = sanitizePayload(payload || {});
+      inspectorEvents.push({
+        id: `insp-${localSeq++}`,
+        event: String(eventName || "unknown"),
+        timestamp_utc: ts || new Date().toISOString(),
+        command_id: commandId || null,
+        summary: summarizeInspectorEvent(eventName, safePayload),
+        payload: safePayload,
+      });
+      if (inspectorEvents.length > MAX_INSPECTOR_EVENTS) {
+        inspectorEvents.splice(0, inspectorEvents.length - MAX_INSPECTOR_EVENTS);
+      }
+    }
+
     return {
       getState() {
         return {
           settings: { ...settings },
           connection: { ...connection },
+          benchmark: {
+            ...benchmark,
+            lastResult: benchmark.lastResult ? sanitizePayload(benchmark.lastResult) : null,
+          },
+          aesTest: {
+            ...aesTest,
+            lastResult: aesTest.lastResult ? sanitizePayload(aesTest.lastResult) : null,
+          },
+          connectionTest: {
+            ...connectionTest,
+            lastProbe: connectionTest.lastProbe ? { ...connectionTest.lastProbe } : null,
+          },
+          inspectorEvents: inspectorEvents.map((ev) => ({
+            ...ev,
+            payload: sanitizePayload(ev.payload),
+          })),
           activeConversationId,
           searchQuery,
           lastError,
@@ -200,6 +300,57 @@
             },
           },
         };
+      },
+
+      setConnectingState(isConnecting, isReconnecting = false) {
+        connection = {
+          ...connection,
+          connecting: Boolean(isConnecting),
+          reconnecting: Boolean(isReconnecting),
+        };
+      },
+
+      setBenchmarkRunning(running, error = null) {
+        benchmark = {
+          ...benchmark,
+          running: Boolean(running),
+          error: error || null,
+        };
+      },
+
+      setAesTestRunning(running, error = null) {
+        aesTest = {
+          ...aesTest,
+          running: Boolean(running),
+          error: error || null,
+        };
+      },
+
+      setConnectionTestState(running, probeResult = null) {
+        connectionTest = {
+          running: Boolean(running),
+          lastProbe: probeResult !== null ? { ...probeResult } : connectionTest.lastProbe,
+          lastCheckedUtc:
+            probeResult && probeResult.checked_at_utc
+              ? probeResult.checked_at_utc
+              : connectionTest.lastCheckedUtc,
+        };
+      },
+
+      clearInspectorEvents() {
+        inspectorEvents.length = 0;
+      },
+
+      getInspectorEvents(eventFilter = "all") {
+        const filterName = String(eventFilter || "all");
+        const list =
+          filterName === "all"
+            ? inspectorEvents
+            : inspectorEvents.filter((ev) => ev.event === filterName);
+        return list.map((ev) => ({
+          ...ev,
+          payload: sanitizePayload(ev.payload),
+        }));
       },
 
       setSearchQuery(query) {
@@ -296,6 +447,7 @@
           return;
         }
         const { event, payload = {}, timestamp_utc: ts, command_id: commandId } = envelope;
+        recordInspectorEvent(event, payload, ts, commandId);
 
         switch (event) {
           case "connected": {
@@ -305,6 +457,8 @@
               ...connection,
               connected: true,
               online: true,
+              connecting: false,
+              reconnecting: false,
               client_id: payload.client_id || settings.client_id,
               mode: payload.mode || settings.mode,
               algorithm: payload.algorithm || null,
@@ -339,6 +493,8 @@
               ...connection,
               connected: nowConnected,
               online: nowConnected,
+              connecting: false,
+              reconnecting: false,
               client_id: payload.client_id || settings.client_id,
               mode: payload.mode || settings.mode,
               algorithm: payload.algorithm || null,
@@ -519,8 +675,52 @@
             break;
           }
 
+          case "benchmark_result": {
+            const safeResult = sanitizePayload(payload || {});
+            benchmark = {
+              running: false,
+              lastResult: safeResult,
+              lastUpdatedUtc: ts || new Date().toISOString(),
+              error: null,
+            };
+            const rowCount = Array.isArray(safeResult.results) ? safeResult.results.length : 0;
+            appendSystemLog(
+              `Benchmark tamamlandı (${rowCount} yöntem${
+                safeResult.simulated_mock ? " · mock" : ""
+              }).`,
+              ts
+            );
+            break;
+          }
+
+          case "aes_test_result": {
+            const safeAes = sanitizePayload(payload || {});
+            aesTest = {
+              running: false,
+              lastResult: safeAes,
+              lastUpdatedUtc: ts || new Date().toISOString(),
+              error: null,
+            };
+            appendSystemLog(
+              `Manuel AES karşılaştırması: ${safeAes.match ? "EŞLEŞTİ" : "UYUMSUZ"} (manual=${safeAes.manual_ms} ms, lib=${safeAes.library_ms} ms).`,
+              ts
+            );
+            break;
+          }
+
           case "error": {
             lastError = `${payload.code || "ERROR"}: ${payload.detail || "Bilinmeyen hata"}`;
+            connection = {
+              ...connection,
+              connecting: false,
+              reconnecting: false,
+            };
+            if (benchmark.running) {
+              benchmark = { ...benchmark, running: false, error: lastError };
+            }
+            if (aesTest.running) {
+              aesTest = { ...aesTest, running: false, error: lastError };
+            }
             if (commandId) {
               this.markCommandFailed(commandId);
             }

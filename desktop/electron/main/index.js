@@ -1,8 +1,9 @@
 "use strict";
 
 const fs = require("node:fs");
+const net = require("node:net");
 const path = require("node:path");
-const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
 
 const {
   ELECTRON_CHANNELS,
@@ -81,6 +82,68 @@ function switchBackendMode(requestedMode) {
   return { backendMode: activeBackendMode };
 }
 
+const ALLOWED_EXPORT_EXTENSIONS = new Set([".csv", ".json", ".txt", ".log"]);
+const ALLOWED_REVEAL_EXTENSIONS = new Set([".pdf", ".csv", ".json"]);
+const PEM_PRIVATE_BLOCK_PATTERN =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/gi;
+
+function installApplicationMenu() {
+  const template = [];
+  if (process.platform === "darwin") {
+    template.push({ role: "appMenu" });
+  }
+  template.push({
+    label: "Edit",
+    submenu: [
+      { role: "undo" },
+      { role: "redo" },
+      { type: "separator" },
+      { role: "cut" },
+      { role: "copy" },
+      { role: "paste" },
+      { role: "selectAll" },
+    ],
+  });
+  // Keep Ctrl+Shift+I free for the Lab Event Inspector (no DevTools accelerator conflict).
+  if (process.env.CRYPTOLOGY_DEVTOOLS === "1") {
+    template.push({
+      label: "Developer",
+      submenu: [{ role: "toggleDevTools", accelerator: "F12" }],
+    });
+  }
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function probeTcpEndpoint(host, port, timeoutMs = 3000) {
+  return new Promise((resolve) => {
+    const startedNs = process.hrtime.bigint();
+    let settled = false;
+    const socket = net.createConnection({ host, port });
+
+    const finish = (reachable, errorMessage = null) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      const elapsedMs = Number(process.hrtime.bigint() - startedNs) / 1_000_000;
+      socket.destroy();
+      resolve({
+        reachable,
+        host,
+        port,
+        rtt_ms: Number(elapsedMs.toFixed(2)),
+        error: errorMessage,
+        checked_at_utc: new Date().toISOString(),
+      });
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true, null));
+    socket.once("timeout", () => finish(false, `TCP connection timed out after ${timeoutMs} ms.`));
+    socket.once("error", (err) => finish(false, err.message));
+  });
+}
+
 function registerIpcHandlers() {
   ipcMain.handle(ELECTRON_CHANNELS.BACKEND_INFO, async () => {
     return { backendMode: activeBackendMode };
@@ -128,16 +191,89 @@ function registerIpcHandlers() {
 
   ipcMain.handle(ELECTRON_CHANNELS.REVEAL_FILE, async (_event, request = {}) => {
     const rawPath = typeof request.path === "string" ? request.path.trim() : "";
-    if (!rawPath || !rawPath.toLowerCase().endsWith(".pdf")) {
-      return { revealed: false, reason: "Only saved .pdf paths can be revealed." };
+    const ext = path.extname(rawPath).toLowerCase();
+    if (!rawPath || !ALLOWED_REVEAL_EXTENSIONS.has(ext)) {
+      return {
+        revealed: false,
+        reason: "Only saved .pdf, .csv, or .json paths can be revealed.",
+      };
     }
     const repoRoot = path.resolve(__dirname, "..", "..", "..");
     const resolvedPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(repoRoot, rawPath);
     if (!fs.existsSync(resolvedPath)) {
-      return { revealed: false, reason: "Saved PDF file does not exist on disk.", resolvedPath };
+      return { revealed: false, reason: "Saved file does not exist on disk.", resolvedPath };
     }
     shell.showItemInFolder(resolvedPath);
     return { revealed: true, resolvedPath };
+  });
+
+  ipcMain.handle(ELECTRON_CHANNELS.SAVE_EXPORT, async (_event, request = {}) => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return { canceled: true, filePath: null };
+    }
+    const defaultName =
+      typeof request.defaultName === "string" && request.defaultName.trim()
+        ? path.basename(request.defaultName.trim())
+        : "export.json";
+    const requestedExt = path.extname(defaultName).toLowerCase();
+    if (!ALLOWED_EXPORT_EXTENSIONS.has(requestedExt)) {
+      return {
+        canceled: true,
+        filePath: null,
+        error: "Export supports only .csv, .json, .txt, or .log files.",
+      };
+    }
+    if (typeof request.content !== "string") {
+      return { canceled: true, filePath: null, error: "Export content must be a UTF-8 string." };
+    }
+
+    const sanitizedContent = request.content.replace(
+      PEM_PRIVATE_BLOCK_PATTERN,
+      "[REDACTED_PRIVATE_KEY]"
+    );
+    const filterName = requestedExt.slice(1).toUpperCase();
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: typeof request.title === "string" ? request.title : "Dışa Aktar",
+      defaultPath: defaultName,
+      filters: [{ name: `${filterName} Files`, extensions: [requestedExt.slice(1)] }],
+    });
+
+    if (result.canceled || !result.filePath) {
+      return { canceled: true, filePath: null };
+    }
+
+    let finalPath = result.filePath;
+    if (!ALLOWED_EXPORT_EXTENSIONS.has(path.extname(finalPath).toLowerCase())) {
+      finalPath = `${finalPath}${requestedExt}`;
+    }
+    fs.writeFileSync(finalPath, sanitizedContent, "utf8");
+    return { canceled: false, filePath: finalPath };
+  });
+
+  ipcMain.handle(ELECTRON_CHANNELS.TEST_CONNECTION, async (_event, request = {}) => {
+    const host = typeof request.host === "string" ? request.host.trim() : "";
+    const port = Number(request.port);
+    if (!host) {
+      return {
+        reachable: false,
+        host: "",
+        port,
+        rtt_ms: 0,
+        error: "Host cannot be empty.",
+        checked_at_utc: new Date().toISOString(),
+      };
+    }
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return {
+        reachable: false,
+        host,
+        port,
+        rtt_ms: 0,
+        error: "Port must be an integer between 1 and 65535.",
+        checked_at_utc: new Date().toISOString(),
+      };
+    }
+    return probeTcpEndpoint(host, port, 3000);
   });
 
   ipcMain.handle(ELECTRON_CHANNELS.MOCK_SCENARIO, async (_event, request = {}) => {
@@ -174,6 +310,7 @@ function createMainWindow() {
 }
 
 app.whenReady().then(() => {
+  installApplicationMenu();
   registerIpcHandlers();
   createMainWindow();
 

@@ -75,6 +75,8 @@
     let activeConversationId = "peer";
     let searchQuery = "";
     let lastError = null;
+    let lastBenchmarkResult = null;
+    let lastAesTestResult = null;
 
     let connection = {
       connected: false,
@@ -186,6 +188,15 @@
           activeConversationId,
           searchQuery,
           lastError,
+          lastBenchmarkResult: lastBenchmarkResult
+            ? {
+                ...lastBenchmarkResult,
+                results: Array.isArray(lastBenchmarkResult.results)
+                  ? lastBenchmarkResult.results.map((r) => ({ ...r }))
+                  : [],
+              }
+            : null,
+          lastAesTestResult: lastAesTestResult ? { ...lastAesTestResult } : null,
           conversations: {
             peer: {
               ...conversations.peer,
@@ -547,6 +558,31 @@
               }
             }
             appendSystemLog(`Hata -> ${lastError}`, ts);
+            break;
+          }
+
+          case "benchmark_result": {
+            lastBenchmarkResult = {
+              ...payload,
+              timestamp_utc: ts,
+            };
+            const modeTag = payload.simulated_mock ? "MOCK" : "GERÇEK ÖLÇÜM";
+            appendSystemLog(
+              `Benchmark tamamlandı [${modeTag}]: ${(payload.results || []).length} yöntem ölçüldü.`,
+              ts
+            );
+            break;
+          }
+
+          case "aes_test_result": {
+            lastAesTestResult = {
+              ...payload,
+              timestamp_utc: ts,
+            };
+            appendSystemLog(
+              `Manuel AES-128 testi: match=${Boolean(payload.match)} (${payload.manual_hex || ""})`,
+              ts
+            );
             break;
           }
 

@@ -41,6 +41,16 @@
     btnHeaderSettings: document.getElementById("btn-header-settings"),
     btnCloseSettings: document.getElementById("btn-close-settings"),
     btnDisconnect: document.getElementById("btn-disconnect"),
+    btnOpenLabTests: document.getElementById("btn-open-lab-tests"),
+    btnCloseLabTests: document.getElementById("btn-close-lab-tests"),
+    labTestsModal: document.getElementById("lab-tests-modal"),
+    inputBenchIterations: document.getElementById("input-bench-iterations"),
+    btnRunBenchmark: document.getElementById("btn-run-benchmark"),
+    benchmarkOutput: document.getElementById("benchmark-output"),
+    inputAesKeyHex: document.getElementById("input-aes-key-hex"),
+    inputAesPtHex: document.getElementById("input-aes-pt-hex"),
+    btnRunAesTest: document.getElementById("btn-run-aes-test"),
+    aesTestOutput: document.getElementById("aes-test-output"),
     mockSimulatorFooter: document.getElementById("mock-simulator-footer"),
     btnMockIncomingMsg: document.getElementById("btn-mock-incoming-msg"),
     btnMockIncomingPdf: document.getElementById("btn-mock-incoming-pdf"),
@@ -438,11 +448,80 @@
     els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
   }
 
+  function renderLabTestResults(state) {
+    if (els.benchmarkOutput && state.lastBenchmarkResult) {
+      const bench = state.lastBenchmarkResult;
+      const rows = Array.isArray(bench.results) ? bench.results : [];
+      els.benchmarkOutput.textContent = "";
+
+      const table = document.createElement("table");
+      table.className = "bench-table";
+      const thead = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      [
+        "Yöntem",
+        "N (Hata)",
+        "Sunucu Keygen (ms)",
+        "İstemci Keygen (ms)",
+        "Değişim+RTT (ms)",
+        "Frame (B)",
+        "Wireshark Tahmini (B)",
+      ].forEach((label) => {
+        const th = document.createElement("th");
+        th.textContent = label;
+        headRow.appendChild(th);
+      });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+      rows.forEach((r) => {
+        const tr = document.createElement("tr");
+        const srvKg = r.avg_server_key_generation_ms ?? r.avg_key_generation_ms ?? 0;
+        const cliKg = r.avg_client_key_generation_ms ?? 0;
+        const wireEst = r.avg_estimated_wireshark_bytes ?? (Number(r.avg_network_bytes || 0) + 324);
+        const cells = [
+          String(r.method || ""),
+          `${r.sample_count ?? 0} (${r.failed_attempts ?? 0})`,
+          Number(srvKg).toFixed(4),
+          Number(cliKg).toFixed(4),
+          Number(r.avg_key_exchange_ms || 0).toFixed(4),
+          String(r.avg_network_bytes ?? 0),
+          String(wireEst),
+        ];
+        cells.forEach((val) => {
+          const td = document.createElement("td");
+          td.textContent = val;
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      els.benchmarkOutput.appendChild(table);
+
+      const note = document.createElement("div");
+      note.className = "lab-meta-note";
+      note.textContent = bench.simulated_mock
+        ? "Uyarı: Mock simülatör değerleri gösteriliyor. Gerçek ölçümler için Canlı Python Core seçin."
+        : `Gerçek ölçüm (${bench.timer_source || "perf_counter_ns"}) · Özet CSV: ${bench.summary_csv_path || "results/benchmark_summary.csv"}`;
+      els.benchmarkOutput.appendChild(note);
+    }
+
+    if (els.aesTestOutput && state.lastAesTestResult) {
+      const aes = state.lastAesTestResult;
+      const statusText = aes.match ? "✓ BİREBİR EŞLEŞTİ" : "✕ UYUŞMAZLIK";
+      els.aesTestOutput.textContent =
+        `${statusText} | Manuel: ${aes.manual_hex} (${aes.manual_ms} ms) | ` +
+        `Kütüphane: ${aes.library_hex} (${aes.library_ms} ms)`;
+    }
+  }
+
   function renderAll() {
     const state = store.getState();
     renderConnectionHeader(state);
     renderConversationList(state);
     renderChatTimeline(state);
+    renderLabTestResults(state);
   }
 
   bridge.onEvent((envelope) => {
@@ -455,6 +534,45 @@
   els.btnHeaderSettings.addEventListener("click", openSettingsModal);
   els.btnOfflineConnect.addEventListener("click", openSettingsModal);
   els.btnCloseSettings.addEventListener("click", closeSettingsModal);
+
+  if (els.btnOpenLabTests && els.labTestsModal) {
+    els.btnOpenLabTests.addEventListener("click", () => {
+      els.labTestsModal.classList.remove("hidden");
+    });
+    els.btnCloseLabTests.addEventListener("click", () => {
+      els.labTestsModal.classList.add("hidden");
+    });
+  }
+
+  if (els.btnRunBenchmark) {
+    els.btnRunBenchmark.addEventListener("click", async () => {
+      const iterations = Math.max(1, Math.min(50, Number(els.inputBenchIterations.value || 10)));
+      els.btnRunBenchmark.disabled = true;
+      els.benchmarkOutput.textContent = `4 algoritma × ${iterations} bağımsız handshake ölçülüyor, lütfen bekleyin...`;
+      try {
+        await bridge.runBenchmark({
+          algorithms: ["rsa-oaep", "dh-2048", "ecdh", "ml-kem-768"],
+          iterations,
+        });
+      } finally {
+        els.btnRunBenchmark.disabled = false;
+      }
+    });
+  }
+
+  if (els.btnRunAesTest) {
+    els.btnRunAesTest.addEventListener("click", async () => {
+      els.btnRunAesTest.disabled = true;
+      try {
+        await bridge.runAesTest({
+          key_hex: els.inputAesKeyHex.value.trim(),
+          plaintext_hex: els.inputAesPtHex.value.trim(),
+        });
+      } finally {
+        els.btnRunAesTest.disabled = false;
+      }
+    });
+  }
 
   els.conversationSearch.addEventListener("input", (event) => {
     store.setSearchQuery(event.target.value);

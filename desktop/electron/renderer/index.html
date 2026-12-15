@@ -92,6 +92,9 @@
           <span id="chat-security-badge" class="security-pill pill-neutral">
             Oturum Bekleniyor
           </span>
+          <button type="button" id="btn-open-lab-tests" class="secondary-button">
+            Lab Testleri
+          </button>
           <button type="button" id="btn-header-settings" class="secondary-button">
             Bağlantı Ayarları
           </button>
@@ -218,6 +221,69 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Lab Tests Modal: 4x10 Key Exchange Benchmark & Manual AES-128 Verification -->
+  <div id="lab-tests-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="lab-tests-title">
+    <div class="modal-card modal-card-wide">
+      <header class="modal-header">
+        <div>
+          <h2 id="lab-tests-title">Kriptoloji Lab Test Menüsü</h2>
+          <p class="modal-subtitle">
+            Aktif sohbet oturumunu bozmadan ayrı geçici oturumda 4 yöntem benchmark ve NIST FIPS-197 manuel AES doğrulaması çalıştırır.
+          </p>
+        </div>
+        <button type="button" id="btn-close-lab-tests" class="icon-button" aria-label="Kapat">
+          &#10005;
+        </button>
+      </header>
+
+      <section class="lab-section">
+        <div class="lab-section-header">
+          <div>
+            <h3>1. Anahtar Dağıtım Yöntemleri Benchmark (RSA · DH · ECDH · ML-KEM)</h3>
+            <p class="modal-subtitle">Her yöntem için bağımsız el sıkışma ortalaması (perf_counter_ns, RTT dahil)</p>
+          </div>
+          <div class="lab-inline-controls">
+            <label class="inline-label">
+              Tekrar:
+              <input type="number" id="input-bench-iterations" value="10" min="1" max="50" />
+            </label>
+            <button type="button" id="btn-run-benchmark" class="primary-button">
+              Benchmark Çalıştır
+            </button>
+          </div>
+        </div>
+        <div id="benchmark-output" class="lab-result-box">
+          Henüz benchmark çalıştırılmadı.
+        </div>
+      </section>
+
+      <section class="lab-section">
+        <div class="lab-section-header">
+          <div>
+            <h3>2. Kütüphanesiz (Manuel) AES-128 vs Kütüphane Doğrulaması</h3>
+            <p class="modal-subtitle">Varsayılan: NIST FIPS-197 Ek B standart test vektörü (tek 16-bayt blok)</p>
+          </div>
+          <button type="button" id="btn-run-aes-test" class="secondary-button">
+            Manuel AES Doğrula
+          </button>
+        </div>
+        <div class="form-row-two">
+          <label class="form-field">
+            <span>128-bit Anahtar (32 Hex)</span>
+            <input type="text" id="input-aes-key-hex" value="000102030405060708090a0b0c0d0e0f" spellcheck="false" />
+          </label>
+          <label class="form-field">
+            <span>128-bit Açık Metin (32 Hex)</span>
+            <input type="text" id="input-aes-pt-hex" value="00112233445566778899aabbccddeeff" spellcheck="false" />
+          </label>
+        </div>
+        <div id="aes-test-output" class="lab-result-box">
+          Henüz manuel AES testi çalıştırılmadı.
+        </div>
+      </section>
     </div>
   </div>
 

@@ -242,3 +242,47 @@ test("ChatStore tracks multi-chunk outgoing and incoming PDF progress and upgrad
   assert.equal(completedIncoming.file.saved_path, "downloads/f-recv-9_gelen_rapor.pdf");
   assert.equal(completedIncoming.file.sha256, "b".repeat(64));
 });
+
+test("ChatStore stores live benchmark_result and aes_test_result payloads for Lab Tests menu", () => {
+  const store = createChatStore();
+  store.applyIpcEvent({
+    event: "benchmark_result",
+    timestamp_utc: "2026-12-15T09:00:00Z",
+    payload: {
+      iterations: 10,
+      simulated_mock: false,
+      timer_source: "time.perf_counter_ns",
+      results: [
+        {
+          method: "ml-kem-768",
+          sample_count: 10,
+          failed_attempts: 0,
+          avg_server_key_generation_ms: 0.14,
+          avg_client_key_generation_ms: 0.18,
+          avg_key_exchange_ms: 2.41,
+          avg_network_bytes: 2760,
+        },
+      ],
+      summary_csv_path: "results/benchmark_summary.csv",
+    },
+  });
+
+  store.applyIpcEvent({
+    event: "aes_test_result",
+    timestamp_utc: "2026-12-15T09:00:01Z",
+    payload: {
+      manual_hex: "69c4e0d86a7b0430d8cdb78070b4c55a",
+      library_hex: "69c4e0d86a7b0430d8cdb78070b4c55a",
+      match: true,
+      manual_ms: 0.35,
+      library_ms: 0.02,
+    },
+  });
+
+  const state = store.getState();
+  assert.ok(state.lastBenchmarkResult);
+  assert.equal(state.lastBenchmarkResult.simulated_mock, false);
+  assert.equal(state.lastBenchmarkResult.results[0].method, "ml-kem-768");
+  assert.ok(state.lastAesTestResult);
+  assert.equal(state.lastAesTestResult.match, true);
+});

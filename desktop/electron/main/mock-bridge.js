@@ -322,14 +322,20 @@ class MockIpcBridge {
     const iterations = payload.iterations || 10;
     const results = algorithms.map((alg) => {
       const profile = MOCK_HANDSHAKE_PROFILES[alg];
+      const netBytes = profile.bytes_sent + profile.bytes_received;
       return {
         method: alg,
         sample_count: iterations,
-        avg_key_generation_ms: profile.key_generation_ms,
+        failed_attempts: 0,
+        avg_server_key_generation_ms: alg === "rsa-oaep" ? 42.5 : profile.key_generation_ms,
+        avg_client_key_generation_ms: profile.key_generation_ms,
+        avg_key_generation_ms:
+          (alg === "rsa-oaep" ? 42.5 : profile.key_generation_ms) + profile.key_generation_ms,
         avg_key_exchange_ms: profile.key_exchange_ms,
         avg_bytes_sent: profile.bytes_sent,
         avg_bytes_received: profile.bytes_received,
-        avg_network_bytes: profile.bytes_sent + profile.bytes_received,
+        avg_network_bytes: netBytes,
+        avg_estimated_wireshark_bytes: netBytes + 324,
         simulated_mock: true,
       };
     });

@@ -23,7 +23,7 @@ Bu projenin amacı; iki istemci (`Client A` ve `Client B`) ile merkezi bir yönl
 - **Çekirdek Ağ ve Kriptografi Katmanı:** `Python 3.12+` (standart `socket`, `threading`, `struct`, `hashlib`, `hmac`).
 - **Kriptografi Kütüphanesi:** `cryptography==50.0.2` (OpenSSL 4.x tabanlı; `AESGCM`, `RSA-OAEP`, `DH`, `ECDH SECP256R1`, `Ed25519`, `HKDF-SHA256` ve yerel FIPS 203 `ML-KEM-768` desteği).
 - **Masaüstü Kullanıcı Arayüzü:** `Electron 35.x` + `Node.js LTS` (Telegram Desktop benzeri arayüz; `stdin`/`stdout` JSON Lines köprüsü ile Python çekirdeğine bağlı, arayüz katmanında sıfır kripto/soket kodu).
-- **Test ve Doğrulama Altyapısı:** `pytest==9.0.3` (`136+` birim, entegrasyon, kontrat, benchmark ve güvenlik testi) ve `node:test` (`13` Electron kontrat ve canlı köprü testi).
+- **Test ve Doğrulama Altyapısı:** `pytest==9.0.3` (`140` birim, entegrasyon, kontrat, benchmark ve güvenlik testi) ve `node:test` (`20` Electron kontrat, durum yönetimi ve canlı köprü testi).
 
 ---
 
@@ -145,6 +145,16 @@ Paket yakalamaları `tcp.port == 5050` filtresiyle istemci (Windows Wireshark) v
    - El sıkışma aşamasında yalnızca açık anahtar/kapsülleme değerleri ve Ed25519 imzaları görülür; oturum anahtarı ($K_A, K_B$) ağ üzerinden asla açık geçmez.
    - Uygulama çerçevelerinde başlık `"encrypted":true,"seq":...` içerirken yük kısmı yüksek entropili `12 B Nonce || Ciphertext || 16 B GCM Tag` dizisinden oluşur; ne mesaj metni ne de `%PDF-1.4` imzası okunabilir.
    - Sunucu yakalamasında `Client A -> Sunucu` paketlerindeki şifreli yük ile `Sunucu -> Client B` paketlerindeki şifreli yük birbirinden tamamen farklıdır; bu durum sunucunun veriyi $K_A$ ile çözüp $K_B$ ve yeni bir nonce ile yeniden şifrelediğini doğrudan kanıtlar.
+
+3. **5 Senaryo Gerçek Yakalama Özeti (Aynı Sentetik Metin + `16.291 B` Sentetik PDF, `tcp.port == 5050`):**
+
+| Yakalama Dosyası | Paket | Toplam Tel (`Byte`) | TCP Yükü (`Byte`) | Açık Metin / `%PDF-1.4` | Şifreli Çerçeve (`encrypted:true`) |
+|---|---|---|---|---|---|
+| `captures/insecure/client_insecure.pcapng` | `62` | `38.883` | `36.107` | **Görünür (`True`)** | `False` |
+| `captures/ecdh/client_secure_ecdh.pcapng` | `74` | `42.072` | `38.768` | **Gizli (`False`)** | `True` |
+| `captures/dh/client_secure_dh.pcapng` | `74` | `42.870` | `39.566` | **Gizli (`False`)** | `True` |
+| `captures/rsa/client_secure_rsa.pcapng` | `74` | `43.270` | `39.966` | **Gizli (`False`)** | `True` |
+| `captures/mlkem/client_secure_mlkem.pcapng` | `74` | `46.424` | `43.120` | **Gizli (`False`)** | `True` |
 
 *(Not: Final PDF çıktısı alınırken İstemci ve Sunucu Wireshark "Follow TCP Stream" ekran görüntüleri Şekil 6.1 [Güvensiz Açık Metin] ve Şekil 6.2 [Güvenli AES-128-GCM Şifreli Akış] olarak bu bölüme eklenir.)*
 

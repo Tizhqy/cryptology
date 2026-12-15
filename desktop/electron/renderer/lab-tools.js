@@ -309,12 +309,34 @@
     return { valid: true, normalized, error: null };
   }
 
+  const AVAILABLE_THEMES = Object.freeze(["night", "tinted", "day"]);
+  const THEME_LABELS = Object.freeze({
+    night: "Gece (Telegram)",
+    tinted: "Koyu (Tinted)",
+    day: "Gündüz (Açık)",
+  });
+
+  function normalizeTheme(raw) {
+    const candidate = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    return AVAILABLE_THEMES.includes(candidate) ? candidate : "night";
+  }
+
+  function resolveNextTheme(currentTheme) {
+    const current = normalizeTheme(currentTheme);
+    const idx = AVAILABLE_THEMES.indexOf(current);
+    return AVAILABLE_THEMES[(idx + 1) % AVAILABLE_THEMES.length];
+  }
+
   return {
+    AVAILABLE_THEMES,
     SHORTCUT_DEFINITIONS,
+    THEME_LABELS,
     escapeCsvCell,
     formatBenchmarkCsv,
     formatInspectorLogExport,
     normalizeBenchmarkRows,
+    normalizeTheme,
+    resolveNextTheme,
     resolveShortcutAction,
     sanitizeInspectorValue,
     validateHexBlock16,

@@ -20,8 +20,20 @@
   let uiCmdSeq = 1;
   let activeBackendMode = "mock";
   let inspectorFilter = "all";
+  let activeTheme = "night";
+  let lastRenderedConvId = null;
+  const seenMessageKeys = new Set();
+
+  const THEME_STORAGE_KEY = "cryptology.theme";
+  const THEME_ICONS = { night: "🌙", tinted: "🌌", day: "☀️" };
+  const THEME_SHORT_NAMES = { night: "Gece", tinted: "Tinted", day: "Gündüz" };
 
   const els = {
+    appShell: document.getElementById("app-shell"),
+    sidebarBackdrop: document.getElementById("sidebar-backdrop"),
+    btnToggleSidebar: document.getElementById("btn-toggle-sidebar"),
+    btnThemeToggle: document.getElementById("btn-theme-toggle"),
+    menuThemeLabel: document.getElementById("menu-theme-label"),
     conversationList: document.getElementById("conversation-list"),
     conversationSearch: document.getElementById("conversation-search"),
     connectionBar: document.getElementById("sidebar-connection-bar"),
@@ -469,6 +481,7 @@
       li.append(avatar, meta);
       li.addEventListener("click", () => {
         store.selectConversation(conv.id);
+        setSidebarOpen(false);
         renderAll();
       });
 
@@ -522,6 +535,13 @@
       els.toastBanner.classList.add("hidden");
     }
 
+    const isInitialOrSwitch = lastRenderedConvId !== activeConv.id;
+    const prevScrollHeight = els.chatMessages.scrollHeight;
+    const prevScrollTop = els.chatMessages.scrollTop;
+    const prevClientHeight = els.chatMessages.clientHeight;
+    const wasNearBottom = prevScrollHeight - prevScrollTop - prevClientHeight < 120;
+    let hasNewMessage = false;
+
     els.chatMessages.textContent = "";
     const divider = document.createElement("div");
     divider.className = "date-divider";
@@ -531,8 +551,15 @@
     els.chatMessages.appendChild(divider);
 
     activeConv.messages.forEach((msg) => {
+      const msgKey = `${activeConv.id}:${msg.id}`;
+      const isNew = !isInitialOrSwitch && !seenMessageKeys.has(msgKey);
+      if (isNew) {
+        hasNewMessage = true;
+      }
+      seenMessageKeys.add(msgKey);
+
       const row = document.createElement("div");
-      row.className = `message-row ${msg.kind}`;
+      row.className = `message-row ${msg.kind}${isNew ? " message-animate-in" : ""}`;
 
       const bubble = document.createElement("div");
       bubble.className = "message-bubble";
@@ -557,7 +584,7 @@
         const track = document.createElement("div");
         track.className = "file-progress-track";
         const fill = document.createElement("div");
-        fill.className = "file-progress-fill";
+        fill.className = pctValue < 100 ? "file-progress-fill in-progress" : "file-progress-fill";
         fill.style.width = `${pctValue}%`;
         track.appendChild(fill);
 
@@ -625,7 +652,17 @@
       els.chatMessages.appendChild(row);
     });
 
-    els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+    lastRenderedConvId = activeConv.id;
+    if (isInitialOrSwitch || hasNewMessage || wasNearBottom) {
+      if (typeof els.chatMessages.scrollTo === "function") {
+        els.chatMessages.scrollTo({
+          top: els.chatMessages.scrollHeight,
+          behavior: hasNewMessage && !isInitialOrSwitch ? "smooth" : "auto",
+        });
+      } else {
+        els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+      }
+    }
   }
 
   function renderBenchmarkPanel(state) {
@@ -1042,6 +1079,9 @@
       case "reconnect":
         await reconnectCurrentSession();
         break;
+      case "cycle_theme":
+        cycleTheme();
+        break;
       case "close_modal":
         closeAllModals();
         break;
@@ -1049,6 +1089,83 @@
         break;
     }
   }
+
+  function setSidebarOpen(isOpen) {
+    if (!els.appShell) {
+      return;
+    }
+    if (isOpen) {
+      els.appShell.classList.add("sidebar-open");
+    } else {
+      els.appShell.classList.remove("sidebar-open");
+    }
+  }
+
+  function loadSavedTheme() {
+    try {
+      const raw = window.localStorage ? window.localStorage.getItem(THEME_STORAGE_KEY) : "night";
+      return LabTools.normalizeTheme(raw);
+    } catch (_err) {
+      return "night";
+    }
+  }
+
+  function applyTheme(themeName, persist = true) {
+    activeTheme = LabTools.normalizeTheme(themeName);
+    document.documentElement.setAttribute("data-theme", activeTheme);
+    const label = LabTools.THEME_LABELS[activeTheme] || activeTheme;
+    if (els.btnThemeToggle) {
+      els.btnThemeToggle.textContent = THEME_ICONS[activeTheme] || "🌙";
+      els.btnThemeToggle.title = `Tema: ${label} (Değiştirmek için tıklayın)`;
+    }
+    if (els.menuThemeLabel) {
+      els.menuThemeLabel.textContent = THEME_SHORT_NAMES[activeTheme] || activeTheme;
+    }
+    if (persist) {
+      try {
+        if (window.localStorage) {
+          window.localStorage.setItem(THEME_STORAGE_KEY, activeTheme);
+        }
+      } catch (_err) {
+        // Ignore storage quota / privacy mode errors
+      }
+    }
+  }
+
+  function cycleTheme() {
+    applyTheme(LabTools.resolveNextTheme(activeTheme), true);
+  }
+
+  if (els.btnThemeToggle) {
+    els.btnThemeToggle.addEventListener("click", cycleTheme);
+  }
+  if (els.btnToggleSidebar) {
+    els.btnToggleSidebar.addEventListener("click", () => {
+      const currentlyOpen = Boolean(
+        els.appShell && els.appShell.classList.contains("sidebar-open")
+      );
+      setSidebarOpen(!currentlyOpen);
+    });
+  }
+  if (els.sidebarBackdrop) {
+    els.sidebarBackdrop.addEventListener("click", () => setSidebarOpen(false));
+  }
+
+  [
+    els.settingsModal,
+    els.benchmarkModal,
+    els.inspectorModal,
+    els.aesModal,
+    els.conntestModal,
+  ].forEach((modalEl) => {
+    if (modalEl) {
+      modalEl.addEventListener("click", (event) => {
+        if (event.target === modalEl) {
+          closeAllModals();
+        }
+      });
+    }
+  });
 
   els.selectMode.addEventListener("change", syncModeSelectState);
   els.btnOpenSettings.addEventListener("click", openSettingsModal);
@@ -1368,6 +1485,7 @@
     syncBackendToolbarVisibility();
   }
 
+  applyTheme(loadSavedTheme(), false);
   syncModeSelectState();
   initBackendMode();
   renderAll();

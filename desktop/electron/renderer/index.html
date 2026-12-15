@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" data-theme="night">
 <head>
   <meta charset="UTF-8" />
   <meta
@@ -11,7 +11,8 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <div id="app-shell" class="app-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
     <!-- Left Sidebar: Telegram-like Conversation List -->
     <aside class="sidebar" aria-label="Konuşma Listesi">
       <header class="sidebar-header">
@@ -33,6 +34,15 @@
             autocomplete="off"
           />
         </div>
+        <button
+          type="button"
+          id="btn-theme-toggle"
+          class="icon-button theme-toggle-btn"
+          title="Tema Değiştir (Gece)"
+          aria-label="Tema Değiştir"
+        >
+          &#127769;
+        </button>
       </header>
 
       <div id="sidebar-connection-bar" class="connection-banner status-disconnected">
@@ -79,6 +89,15 @@
     <main class="chat-pane" aria-label="Sohbet Ekranı">
       <header class="chat-header">
         <div class="chat-peer-info">
+          <button
+            type="button"
+            id="btn-toggle-sidebar"
+            class="icon-button mobile-sidebar-btn"
+            title="Konuşma Listesi"
+            aria-label="Konuşma Listesini Aç"
+          >
+            &#9776;
+          </button>
           <div id="active-chat-avatar" class="avatar avatar-peer">CB</div>
           <div class="chat-peer-text">
             <h1 id="active-chat-title" class="chat-peer-title">Client B</h1>
@@ -135,6 +154,10 @@
               <button type="button" class="tools-menu-item" data-tool-action="open_settings" role="menuitem">
                 <span>Bağlantı Ayarları</span>
                 <kbd>Ctrl+,</kbd>
+              </button>
+              <button type="button" class="tools-menu-item" data-tool-action="cycle_theme" role="menuitem">
+                <span>Tema Değiştir</span>
+                <kbd id="menu-theme-label">Gece</kbd>
               </button>
             </div>
           </div>

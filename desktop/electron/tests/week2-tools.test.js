@@ -15,10 +15,14 @@ const {
 } = require("../main/python-bridge");
 const { createChatStore } = require("../renderer/chat-store");
 const {
+  AVAILABLE_THEMES,
   SHORTCUT_DEFINITIONS,
+  THEME_LABELS,
   formatBenchmarkCsv,
   formatInspectorLogExport,
   normalizeBenchmarkRows,
+  normalizeTheme,
+  resolveNextTheme,
   resolveShortcutAction,
   validateHexBlock16,
 } = require("../renderer/lab-tools");
@@ -305,4 +309,19 @@ test("MockIpcBridge run_benchmark covers all 4 algorithms and run_aes_test verif
   assert.equal(validateHexBlock16("00112233445566778899AABBCCDDEEFF").valid, true);
   assert.equal(validateHexBlock16("1234").valid, false);
   bridge.dispose();
+});
+
+test("Theme helpers normalize and cycle across night, tinted, and day Telegram themes", () => {
+  assert.deepEqual(AVAILABLE_THEMES, ["night", "tinted", "day"]);
+  assert.ok(THEME_LABELS.night && THEME_LABELS.tinted && THEME_LABELS.day);
+
+  assert.equal(normalizeTheme("TINTED"), "tinted");
+  assert.equal(normalizeTheme("day"), "day");
+  assert.equal(normalizeTheme("unknown-theme"), "night");
+  assert.equal(normalizeTheme(null), "night");
+
+  assert.equal(resolveNextTheme("night"), "tinted");
+  assert.equal(resolveNextTheme("tinted"), "day");
+  assert.equal(resolveNextTheme("day"), "night");
+  assert.equal(resolveNextTheme("invalid"), "tinted");
 });

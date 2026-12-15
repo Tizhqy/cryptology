@@ -293,10 +293,10 @@ function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1180,
     height: 760,
-    minWidth: 920,
-    minHeight: 600,
+    minWidth: 640,
+    minHeight: 500,
     title: "Cryptology Security Lab — Secure Messenger",
-    backgroundColor: "#0f172a",
+    backgroundColor: "#0e1621",
     webPreferences: getHardenedWebPreferences(preloadPath),
   });
 

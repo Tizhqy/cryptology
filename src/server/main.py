@@ -73,10 +73,49 @@ def main() -> None:
             while not stop_signal.is_set():
                 stop_signal.wait(timeout=0.5)
         else:
-            # Keep this program open until Enter or Ctrl+C is pressed.
-            while True:
-                input("Server running. Press Enter to stop. ")
-                break
+            print(
+                "Live server commands (no restart needed):\n"
+                "  /insecure                              -> Switch to plaintext lab mode\n"
+                "  /secure <rsa-oaep|dh-2048|ecdh|ml-kem-768> -> Switch to secure mode + algorithm\n"
+                "  /status                                -> Show active mode and connected clients\n"
+                "  /quit                                  -> Stop server",
+                flush=True,
+            )
+            while not stop_signal.is_set():
+                raw_cmd = input("server> ").strip()
+                if not raw_cmd:
+                    continue
+                parts = raw_cmd.split()
+                cmd = parts[0].lower()
+                if cmd in {"/quit", "quit", "/exit", "exit"}:
+                    break
+                if cmd in {"/status", "status"}:
+                    st = server.get_status()
+                    print(
+                        f"[STATUS] {st['host']}:{st['port']} | mode={st['mode']} | "
+                        f"key_exchange={st['key_exchange']} | clients={st['connected_clients']}",
+                        flush=True,
+                    )
+                    if st["server_fingerprint"]:
+                        print(f"[STATUS] Ed25519 Fingerprint: {st['server_fingerprint']}", flush=True)
+                    continue
+                if cmd in {"/insecure", "insecure"}:
+                    server.switch_mode("insecure")
+                    continue
+                if cmd in {"/secure", "secure"}:
+                    alg = parts[1].lower() if len(parts) > 1 else server.key_exchange
+                    try:
+                        server.switch_mode("secure", alg)
+                    except ValueError as exc:
+                        print(f"[ERROR] {exc}", flush=True)
+                    continue
+                if cmd in SUPPORTED_KEY_EXCHANGE_METHODS:
+                    server.switch_mode("secure", cmd)
+                    continue
+                print(
+                    "Unknown command. Use: /insecure | /secure <rsa-oaep|dh-2048|ecdh|ml-kem-768> | /status | /quit",
+                    flush=True,
+                )
     except (EOFError, KeyboardInterrupt):
         pass
     finally:

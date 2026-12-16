@@ -151,6 +151,79 @@ class RelayServer:
             return self._key_exchange_provider.public_key_pem()
         return None
 
+    def get_status(self) -> dict[str, Any]:
+        """Return current server mode, algorithm, connected clients, and identity fingerprint."""
+        with self._clients_lock:
+            connected_clients = sorted(self._clients.keys())
+            active_mode = self.mode
+            active_ke = self.key_exchange if active_mode == MODE_SECURE else None
+            fp = self.identity_fingerprint() if active_mode == MODE_SECURE else None
+        return {
+            "host": self.host,
+            "port": self.port,
+            "mode": active_mode,
+            "key_exchange": active_ke,
+            "connected_clients": connected_clients,
+            "server_fingerprint": fp,
+        }
+
+    def switch_mode(
+        self,
+        mode: str,
+        key_exchange: str | None = None,
+    ) -> dict[str, Any]:
+        """Switch server mode/key-exchange live without closing the listening TCP socket.
+
+        Existing client connections from the previous mode are closed cleanly so mixed-mode
+        sessions can never coexist, while downgrade protection remains strictly enforced.
+        """
+        if mode not in VALID_MODES:
+            raise ValueError(f"Unsupported mode: {mode}")
+
+        next_ke = self.key_exchange
+        new_provider: ServerKeyExchangeProvider | None = None
+        if mode == MODE_SECURE:
+            next_ke = key_exchange if key_exchange is not None else self.key_exchange
+            if next_ke not in SUPPORTED_KEY_EXCHANGE_METHODS:
+                raise ValueError(f"Unsupported key_exchange: {next_ke}")
+            if self._identity is None:
+                self._identity = ServerIdentity()
+            new_provider = create_server_provider(next_ke)
+
+        with self._clients_lock:
+            self.mode = mode
+            self.key_exchange = next_ke
+            self._key_exchange_provider = new_provider
+            old_clients = list(self._clients.values())
+            self._clients.clear()
+            self._session_keys.clear()
+
+        for old_client in old_clients:
+            try:
+                old_client.connection.close()
+            except OSError:
+                pass
+
+        if mode == MODE_SECURE:
+            print(
+                f"[SERVER] Live switch -> mode=secure, key_exchange={next_ke} "
+                f"(disconnected {len(old_clients)} client(s))",
+                flush=True,
+            )
+            fp = self.identity_fingerprint()
+            if fp is not None:
+                print(f"Server Identity Fingerprint (SHA-256): {fp}", flush=True)
+        else:
+            print(
+                f"[SERVER] Live switch -> mode=insecure "
+                f"(disconnected {len(old_clients)} client(s))",
+                flush=True,
+            )
+
+        status = self.get_status()
+        status["disconnected_clients"] = len(old_clients)
+        return status
+
     def start(self) -> None:  # Start listening for TCP connections.
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

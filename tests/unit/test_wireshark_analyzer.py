@@ -54,12 +54,24 @@ def test_handshake_overhead_table_accounts_for_mlkem_mss_segmentation() -> None:
     rows = {r["method"]: r for r in compute_handshake_overhead_table()}
     assert set(rows.keys()) == {"rsa-oaep", "dh-2048", "ecdh", "ml-kem-768"}
 
-    # ECDH fits in 3 single-MSS data segments, whereas ML-KEM-768 (1508 B server_hello > 1460 MSS) uses 4
+    # ECDH fits in 3 single-MSS data segments, whereas ML-KEM-768 (1495 B server_hello > 1460 MSS) uses 4
     assert rows["ecdh"]["application_frame_bytes"] == 722
     assert rows["ecdh"]["mss_1460_data_segments"] == 3
     assert rows["ml-kem-768"]["application_frame_bytes"] == 2886
     assert rows["ml-kem-768"]["mss_1460_data_segments"] == 4
     assert rows["ml-kem-768"]["wireshark_key_exchange_wire_bytes"] > rows["ecdh"]["wireshark_key_exchange_wire_bytes"]
+
+
+def test_windows_wifi_large_send_offload_preserves_pdf_marker(tmp_path) -> None:
+    payload = b"%PDF-1.4" + b"x" * 4088
+    capture = bytearray(_build_minimal_ethernet_ipv4_tcp_pcapng(5050, payload))
+    # Section header + interface description + EPB header + Ethernet + IPv4 offset.
+    struct.pack_into("!H", capture, 28 + 20 + 28 + 14 + 2, 0)
+    path = tmp_path / "offload.pcapng"
+    path.write_bytes(capture)
+    summary = parse_pcapng_summary(path)
+    assert summary["tcp_payload_bytes"] == len(payload)
+    assert summary["contains_plaintext_pdf_header"]
 
 
 def test_parse_pcapng_detects_plaintext_and_encrypted_markers(tmp_path) -> None:

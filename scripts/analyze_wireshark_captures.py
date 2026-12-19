@@ -1,8 +1,8 @@
 """Pure-Python Wireshark .pcapng inspector and 4-algorithm handshake byte overhead analyzer.
 
 Inspects .pcapng capture files under captures/ to verify plaintext visibility in insecure
-captures vs opaque ciphertext in secure captures, and reports the exact breakdown between
-application frame bytes (calculate_frame_wire_size) and L2-L4 Wireshark packet bytes
+captures vs opaque ciphertext in secure captures, and estimates the difference between
+application frame bytes and L2-L4 Wireshark packet bytes
 (including Ethernet/IPv4/TCP headers, pure TCP ACKs, and MTU/MSS=1460 segmentation).
 """
 
@@ -137,7 +137,7 @@ def _extract_tcp_payload(
     ihl = (version_ihl & 0x0F) * 4
     total_ip_len = struct.unpack_from("!H", packet, ip_offset + 2)[0]
     protocol = packet[ip_offset + 9]
-    if protocol != 6:  # TCP
+    if protocol != 6 or ihl < 20:  # TCP
         return False, b""
 
     tcp_offset = ip_offset + ihl
@@ -148,7 +148,13 @@ def _extract_tcp_payload(
         return False, b""
 
     data_offset = ((packet[tcp_offset + 12] >> 4) & 0x0F) * 4
+    if data_offset < 20:
+        return False, b""
     payload_start = tcp_offset + data_offset
+    # Windows can capture large outbound TCP buffers before segmentation.
+    # IPv4 total length is then zero. Use only bytes present in this EPB.
+    if total_ip_len == 0 and len(packet) - ip_offset > 1500:
+        total_ip_len = len(packet) - ip_offset
     payload_end = min(len(packet), ip_offset + total_ip_len)
     if payload_start >= payload_end:
         return True, b""
@@ -157,13 +163,13 @@ def _extract_tcp_payload(
 
 def compute_handshake_overhead_table() -> list[dict[str, Any]]:
     """Compute theoretical vs Wireshark L2-L4 packet size breakdown across all 4 methods."""
-    # Measured deterministic application frame sizes from benchmark_summary.json:
+    # Measured from the two TCP connections in each client_secure_*.pcapng:
     # (server_public_key_bytes, client_key_exchange_bytes, server_complete_bytes)
     profiles = [
-        ("rsa-oaep", 778, 361, 174),
-        ("dh-2048", 580, 361, 174),
-        ("ecdh", 389, 159, 174),
-        ("ml-kem-768", 1508, 1204, 174),
+        ("rsa-oaep", 759, 361, 193),
+        ("dh-2048", 563, 360, 192),
+        ("ecdh", 368, 165, 189),
+        ("ml-kem-768", 1495, 1196, 195),
     ]
     rows: list[dict[str, Any]] = []
     for method, srv_hello_b, cli_ke_b, srv_done_b in profiles:
@@ -214,7 +220,7 @@ def main() -> None:
         )
         return
 
-    print("=== 4-Algorithm Handshake Frame Bytes vs Wireshark Ethernet/IPv4/TCP Wire Bytes ===")
+    print("=== Handshake Frame Bytes vs Estimated Ethernet/IPv4/TCP Wire Bytes ===")
     hdr = (
         f"{'Method':<12} {'SrvHello(B)':>11} {'CliKEX(B)':>10} {'Confirm(B)':>10} "
         f"{'AppFrame(B)':>12} {'DataSegs':>8} {'L2-L4(B)':>9} {'Wireshark(B)':>13}"

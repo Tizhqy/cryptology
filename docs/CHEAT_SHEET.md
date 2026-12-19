@@ -107,12 +107,12 @@ Client A  ======[ K_A ile şifreli ]======>  Relay Sunucu  ======[ K_B ile şifr
 
 *Yerel TCP RTT dahil, `time.perf_counter_ns()`, her yöntem için 10 bağımsız el sıkışma (`40` deneme, `0` hata):*
 
-| Yöntem | Toplam Keygen (`ms`) | Değişim + RTT (`ms`) | Uygulama Frame (`B`) | Wireshark L2–L4 (`B`) | Akılda Kalacak Özet |
+| Yöntem | Toplam Keygen (`ms`) | Değişim + RTT (`ms`) | Uygulama Frame (`B`) | Tahmini Ethernet toplamı (`B`) | Akılda Kalacak Özet |
 |---|---|---|---|---|---|
 | **RSA-2048 OAEP** | `28.70` *(en yavaş)* | `1.51` | `1313` | `1637` | Sunucuda iki büyük asal sayı üretimi pahalı |
 | **DH-2048 (G14)** | `0.55` | `56.10` *(en yavaş)* | `1115` | `1439` | İki taraflı $y^q \equiv 1 \pmod p$ alt-grup doğrulaması yüzünden değişim uzun |
 | **ECDH (P-256)** | **`0.08`** *(en hızlı)* | **`0.64`** *(en hızlı)* | **`722`** *(en küçük)* | **`1046`** | Klasik yöntemler içinde en hızlı ve en hafif |
-| **ML-KEM-768 (Kyber)** | `1.00` | `1.39` *(RSA'dan hızlı)* | `2886` *(en büyük)* | `3264` | Kuantuma dayanıklı tek yöntem; tek bedeli büyük paket (`1508 B` > `MSS 1460 B` → 2 TCP segmenti) |
+| **ML-KEM-768 (Kyber)** | `1.00` | `1.39` *(RSA'dan hızlı)* | `2886` *(en büyük)* | `3264` | Kuantum sonrası anahtar kurulumu. `1495 B` sunucu çerçevesi, `MSS 1460 B` varsayımında 2 segmente ayrılır. |
 
 ---
 

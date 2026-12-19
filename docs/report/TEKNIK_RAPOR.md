@@ -1,5 +1,7 @@
 # GÜVENLİ HABERLEŞME PROJESİ TEKNİK RAPORU
 
+> **Önceki taslak.** Güncel Wi-Fi kayıtları ve sunum adımları için [Wireshark rehberine](../WIRESHARK.md) ve [README dosyasına](../../README.md) bakın. Aşağıdaki AWS ve çift taraflı yakalama ifadeleri doğrulanmadı. EC2 deneyi yapılmadı. İstemcinin Wi-Fi kayıtları henüz eksik.
+
 **Ders:** Kriptoloji / Bilgi Güvenliği  
 **Proje Adı:** Sunucu – İstemci – İstemci Mimarisinde Güvensiz ve Güvenli Mod Haberleşme, Anahtar Dağıtım Yöntemleri (`RSA-2048`, `DH-2048`, `ECDH`, `ML-KEM-768`) Karşılaştırması, Kütüphanesiz AES-128 ve Wireshark Paket Analizi  
 **Kurum:** Karadeniz Teknik Üniversitesi — Of Teknoloji Fakültesi — Yazılım Mühendisliği Bölümü  

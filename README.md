@@ -91,6 +91,18 @@ Metin yazıp `Enter`'a basın, PDF göndermek için `/file "C:\yol\ornek.pdf"`, 
 
 ---
 
+### C. Aynı Wi-Fi ağında sunum
+
+Birinci bilgisayarda sunucuyu etkileşimli başlatın. İkinci bilgisayarda iki Electron penceresi açın ve sunucunun o anki Wi-Fi IPv4 adresini kullanın. İstemcilerin birbirine erişimini engelleyen misafir ağı yerine cihazlar arası iletişime izin veren bir ağ seçin.
+
+1. İki bilgisayarda da bağlantı kurulmadan önce Wireshark’ta Wi-Fi arayüzünü seçin. Yakalama filtresi olarak `tcp port 5050` girin.
+2. Sunucu terminalinde `/insecure` yazın. İki istemciyi güvensiz modda bağlayıp yalnızca örnek metin ve örnek PDF gönderin. Her iki kaydı da kaydedin.
+3. Yeni yakalamaları başlatın. Sunucuda `/secure ml-kem-768` ve ardından `/status` yazın. Mod geçişi eski bağlantıları kapatır. İki istemcinin de modunu ve yöntemini güncelleyin. Sunucu ekranındaki 64 karakterlik parmak izini iki istemcinin ayarlarına girip yeniden bağlanın. Aynı aktarımı tekrarlayın.
+4. Her iki makinede kayıtları ayrı adlarla saklayın. Örnek adlar `wifi_insecure_server.pcapng`, `wifi_insecure_client.pcapng`, `wifi_mlkem_server.pcapng` ve `wifi_mlkem_client.pcapng`. Her mod için **Follow → TCP Stream** görüntüsü alın.
+5. Sunucu terminalinde `/mitm-demo` yazın. Çevrimdışı deneyde iki örnek sunucu kimliği kullanılır. İmzası geçerli ikinci kimlik, parmak izi alanı boşken imza kontrolünü geçer. Beklenen kimliğin izi sabitlendiğinde aynı kimlik reddedilir. Demo ağ trafiğini ve açık oturumları değiştirmez.
+
+Sunucu yeniden başlatılınca yeni bir kimlik üretir. Bu durumda izi doğrudan sunucu ekranından yeniden doğrulayın. `/status` çıktısındaki tam değeri kullanın. Demodaki kısa izler yalnızca gösterim içindir.
+
 ## 4. Testler, Benchmark ve Yardımcı Araçlar
 
 ```powershell
@@ -114,7 +126,7 @@ python scripts/analyze_wireshark_captures.py
 
 ## 5. Belgelendirme Haritası
 
-- **Teknik Rapor (Bölüm 1–9 + Ekler):** [docs/report/TEKNIK_RAPOR.md](docs/report/TEKNIK_RAPOR.md)
+- **Teknik Rapor (Markdown taslağı):** [docs/report/TEKNIK_RAPOR.md](docs/report/TEKNIK_RAPOR.md)
 - **Manuel AES Matematiksel Raporu:** [experiments/manual_aes/MANUEL_AES_RAPORU.md](experiments/manual_aes/MANUEL_AES_RAPORU.md)
 - **Protokol ve Kripto Sözleşmesi:** [docs/PROTOCOL.md](docs/PROTOCOL.md) & [docs/IPC_CONTRACT.md](docs/IPC_CONTRACT.md)
 - **Benchmark Metodolojisi ve Sonuçlar:** [docs/BENCHMARK.md](docs/BENCHMARK.md) & `results/`

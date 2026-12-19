@@ -12,7 +12,7 @@ For each of the 4 key distribution algorithms (`rsa-oaep`, `dh-2048`, `ecdh`, `m
    - Explicitly **includes TCP Round-Trip Time (RTT)** across the handshake flights.
 3. **Application Frame Bytes vs Wireshark Network Bytes**:
    - **`avg_network_bytes` (`bytes_sent + bytes_received`)**: Exact application-layer TCP payload bytes across the 3 key-exchange frames (`server_public_key`, `key_exchange`, `key_exchange_complete`), where each frame is `4 + len(compact_json_header) + len(payload)`.
-   - **Wireshark L2–L4 Wire Bytes**: Adds Ethernet (`14 B`) + IPv4 (`20 B`) + TCP (`20 B`) = `54 B` per TCP segment, pure TCP ACK packets, and accounts for **TCP MSS (`1460 B`) segmentation** (`ml-kem-768`'s `1508 B` `server_public_key` frame splits into 2 TCP data segments over standard `1500 B` MTU Ethernet, adding an extra `54 B` L2–L4 header). Over real WAN/AWS links, TCP options (`12 B` timestamps) or TCP retransmissions further increase Wireshark wire totals without changing application frame bytes.
+   - **Estimated Ethernet bytes**: Adds Ethernet (`14 B`) + IPv4 (`20 B`) + TCP (`20 B`) = `54 B` per TCP segment, pure TCP ACK packets, and accounts for **TCP MSS (`1460 B`) segmentation** (`ml-kem-768`'s `1495 B` `server_public_key` frame splits into 2 TCP data segments over standard `1500 B` MTU Ethernet, adding an extra `54 B` L2–L4 header). Over real WAN/AWS links, TCP options (`12 B` timestamps) or TCP retransmissions further increase Wireshark wire totals without changing application frame bytes.
 4. **Failure & Retry Transparency**:
    - Failed attempts are **never hidden**: every failed attempt or retry is written to `results/benchmark_raw.csv` with `status="failed"` and its `error` diagnostic, and summarized via `failed_attempts` and `retry_count`.
 
@@ -25,7 +25,7 @@ Reproduce at any time with:
 python scripts/run_benchmarks.py --iterations 10 --output-dir results
 ```
 
-| Algorithm | Trials (Failures) | Server Keygen (`ms`) | Client Keygen (`ms`) | Total Keygen (`ms`) | Exchange + RTT (`ms`) | App Frame (`B`) | Wireshark L2–L4 (`B`) |
+| Algorithm | Trials (Failures) | Server Keygen (`ms`) | Client Keygen (`ms`) | Total Keygen (`ms`) | Exchange + RTT (`ms`) | App Frame (`B`) | Estimated Ethernet (`B`) |
 |---|---|---|---|---|---|---|---|
 | **`rsa-oaep`** (2048-bit) | 10 (0) | `28.6943` | `0.0030` | `28.6974` | `1.5077` | `1313` | `1637` |
 | **`dh-2048`** (RFC 3526 G14) | 10 (0) | `0.2693` | `0.2796` | `0.5488` | `56.1009` | `1115` | `1439` |
@@ -33,6 +33,8 @@ python scripts/run_benchmarks.py --iterations 10 --output-dir results
 | **`ml-kem-768`** (FIPS 203) | 10 (0) | `0.9644` | `0.0375` | `1.0018` | `1.3930` | `2886` | `3264` |
 
 ---
+
+The benchmark uses loopback. The last column uses the MSS model from `scripts/analyze_wireshark_captures.py`. The CSV uses a fixed six-packet estimate, which yields 3210 B for ML-KEM instead of 3264 B. Both are estimates. The three application frames actually total 2886 B.
 
 ## 3. Comparative Analysis & Quantum Resistance Summary
 

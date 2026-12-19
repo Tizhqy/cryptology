@@ -1,4 +1,4 @@
-"""Run the first milestone's plaintext TCP relay server."""
+"""Run the TCP relay server and its interactive lab commands."""
 # This file loads the server config, starts the relay server, and stops it when requested.
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
+from server.identity_demo import run_identity_demo
 from server.relay import RelayServer
 from shared.crypto import SUPPORTED_KEY_EXCHANGE_METHODS
 
@@ -78,6 +79,7 @@ def main() -> None:
                 "  /insecure                              -> Switch to plaintext lab mode\n"
                 "  /secure <rsa-oaep|dh-2048|ecdh|ml-kem-768> -> Switch to secure mode + algorithm\n"
                 "  /status                                -> Show active mode and connected clients\n"
+                "  /mitm-demo                             -> Offline server identity check\n"
                 "  /quit                                  -> Stop server",
                 flush=True,
             )
@@ -89,6 +91,9 @@ def main() -> None:
                 cmd = parts[0].lower()
                 if cmd in {"/quit", "quit", "/exit", "exit"}:
                     break
+                if cmd == "/mitm-demo":
+                    run_identity_demo()
+                    continue
                 if cmd in {"/status", "status"}:
                     st = server.get_status()
                     print(
@@ -113,7 +118,7 @@ def main() -> None:
                     server.switch_mode("secure", cmd)
                     continue
                 print(
-                    "Unknown command. Use: /insecure | /secure <rsa-oaep|dh-2048|ecdh|ml-kem-768> | /status | /quit",
+                    "Unknown command. Use: /insecure | /secure <rsa-oaep|dh-2048|ecdh|ml-kem-768> | /status | /mitm-demo | /quit",
                     flush=True,
                 )
     except (EOFError, KeyboardInterrupt):

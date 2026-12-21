@@ -49,7 +49,14 @@ Client A ile Client B birbirine doğrudan bağlanmaz; her şey ortadaki **Sunucu
 | **SHA-256** | Dosyanın dijital parmak izi. Gönderirken hesaplanır, sunucu ve alıcı PDF'i birleştirince tekrar hesaplar; tek bayt bile bozulsa eşleşmez ve hata verir. |
 | **ACK (Çift Tik Mantığı)** | Onay bildirimi. `server_received` = tek tik (sunucu aldı), `receiver_delivered` = çift tik (karşı istemci aldı ve doğruladı). |
 | **Ephemeral / PFS** *(İleri Gizlilik)* | Her bağlantıda tek kullanımlık taze anahtar üretmek. `DH`, `ECDH` ve `ML-KEM`'de var; `RSA`'da sunucu anahtarı sabit olduğu için yok. |
-| **ML-KEM-768 (Kyber) & Kuantum** | Klasik yöntemler (`RSA`, `DH`, `ECDH`) ileride güçlü kuantum bilgisayarlarda **Shor algoritmasıyla** kırılabilir. `ML-KEM-768` (NIST FIPS 203) kafes matematiğine (*MLWE*) dayandığı için kuantuma dayanıklıdır. Bizde Python `cryptography==50.0.2` içindeki dahili OpenSSL 4.x desteğiyle çalışır (`liboqs` gerekmez). |
+| **ML-KEM-768 (Kyber) — Tam Olarak Ne İşe Yarar?** | **Kuantum sonrası anahtar kurulumu** (veri değil, sadece 16B AES-128 anahtarı kurmak için). 3 adımda çalışır: (1) Sunucu `1184 B` açık kapsülleme anahtarı yollar → (2) İstemci `encapsulate()` ile `32 B` ortak sır + `1088 B` şifreli kapsül (`ciphertext`) üretir ve kapsülü yollar → (3) Sunucu `decapsulate()` ile aynı `32 B` sırrı açar; ikisi de `HKDF-SHA256` ile aynı `16 B` AES-128 anahtarını türetir. Bozuk kapsülde hata fırlatmaz, **implicit rejection** ile farklı sır üretir; bunu `key_confirm` MAC yakalar. Klasik yöntemler (`RSA`, `DH`, `ECDH`) **Shor algoritmasına** açıkken `ML-KEM-768` (FIPS 203) kafes matematiği (*MLWE*) sayesinde kuantum bilgisayarlara dayanıklıdır. Bizde `cryptography==50.0.2` (OpenSSL 4.x) içindeki yerel modülle çalışır. |
+| **RSA-2048 OAEP** | Klasik anahtar taşıma: İstemci rastgele `16 B` AES-128 anahtarı üretir, sunucunun `2048-bit` açık anahtarıyla şifreleyip (`256 B`) yollar. **OAEP (SHA-256)** padding'i aynı anahtarın her seferinde farklı şifreli görünmesini sağlar ve seçilmiş ciphertext saldırılarını engeller. Sunucu anahtarı sabit olduğundan PFS yoktur. |
+| **DH-2048 (RFC 3526 Grup 14)** | İki taraf büyük güvenli asal $p$ üzerinde taze açık değer (`256 B`) değiştirir ve ortak sırrı kendi hesaplar. Bizde küçük alt-grup saldırılarına karşı iki taraf da $2 \le y \le p-2$ ve $y^q \equiv 1 \pmod p$ doğrulaması yapar (bu modüler üs alma yüzünden değişim süresi ~`56 ms`). |
+| **ECDH (NIST P-256)** | Diffie-Hellman'ın eliptik eğri üzerindeki hali. Çok daha küçük anahtarla (`65 B`) aynı güvenlik seviyesini verir; klasik yöntemlerde en hızlı (`0.64 ms`) ve en az veri harcayan (`722 B`) seçenektir. |
+| **MITM (Ortadaki Adam) & Fingerprint Pinning** | Saldırganın istemci ile sunucu arasına girip kendini sunucu gibi tanıtması. Tek başına *"imza geçerli"* demek yetmez, çünkü sahte sunucu da **kendi** anahtarıyla geçerli imza atabilir! İstemci ayarlarına gerçek sunucunun 64 karakterlik `Ed25519` **SHA-256 parmak izini (fingerprint)** sabitlersen (`pinning`), sahte sunucu anında reddedilir. |
+| **Reflection (Yansıtma) Saldırısı** | Saldırganın senin gönderdiğin şifreli paketi yakalayıp aynen geri sana yollaması. Nonce'un ilk baytı yönü (`0x01` İstemci→Sunucu, `0x02` Sunucu→İstemci) tuttuğu için yansıtılan paket anında reddedilir. |
+| **Manuel AES Kavramları** | `S-Box`: Her baytı doğrusal olmayan tabloyla değiştirme (`SubBytes`, karmaşıklık). `ShiftRows`: Satırları 0/1/2/3 bayt sola kaydırma (yayılma). `MixColumns`: Sütunları **`GF(2^8)`** (Sonlu cisim / Galois alanı) sabit matrisiyle çarpma (**10. son turda yok!**). `PKCS#7`: CBC/ECB modunda veriyi 16B katına tamamlamak için eklenen dolgu (GCM'de padding yok). |
+| **TCP MSS (1460 B) & Follow TCP Stream** | Standart Ethernet'te tek bir TCP segmentinin taşıyabildiği maksimum yük `1460 B` (`MSS`). `ML-KEM-768`'in `1495 B` boyutundaki `server_public_key` çerçevesi bunu aştığı için 2 segmente bölünür. Wireshark'ta *Follow → TCP Stream* tüm akışı tek pencerede birleştirir. |
 
 ---
 
@@ -116,6 +123,31 @@ Client A  ======[ K_A ile şifreli ]======>  Relay Sunucu  ======[ K_B ile şifr
 
 ---
 
+## A.6. Canlı Sunucu Terminal Akışı (`/insecure`, `/status`, `/mitm-demo`)
+
+Sunucuyu kapatıp açmaya gerek kalmadan `server> ` terminalinden canlı mod değiştirebilir, parmak izini kontrol edebilir ve çevrimdışı MITM demosunu çalıştırabilirsin (`src/server/main.py`):
+
+| Komut | Ne Yapar? |
+|---|---|
+| `/insecure` | Sunucuyu şifresiz (açık metin) moda alır ve eski bağlantıları kapatır. |
+| `/secure <alg>` | Sunucuyu güvenli moda + seçilen yönteme alır (`rsa-oaep`, `dh-2048`, `ecdh`, `ml-kem-768`). Eski bağlantılar güvenlik için sıfırlanır. |
+| `/status` | Aktif adres/port, mod, algoritma, bağlı istemci listesi ve **64 karakterlik tam `Ed25519 Fingerprint`** değerini gösterir. |
+| `/mitm-demo` | Çevrimdışı (ağa/aktif oturuma dokunmadan) sahte sunucu kimlik testini çalıştırır (`src/server/identity_demo.py`). |
+| `/quit` | Sunucuyu temiz şekilde durdurur. |
+
+### İki Bilgisayarlı Wi-Fi Sunum / Test Sırası (Adım Adım)
+1. **Sunucu (PC 1):** `python src/server/main.py --config config/server.json --mode insecure` başlat; bu bilgisayarın Wi-Fi IPv4 adresini not et (Windows Firewall'da TCP `5050` açık olmalı).
+2. **Wireshark Başlat (Her iki PC'de):** İstemciler **bağlanmadan önce** Wi-Fi arayüzünde `tcp port 5050` filtresiyle yakalamayı başlat. *(Geç başlatırsan el sıkışma / handshake paketleri kaçırılır!)*
+3. **Güvensiz Mod Testi:** Sunucuda `/insecure` yaz → PC 2'de iki Electron penceresini (`client-b` ve `client-a`) bağla → örnek metin + örnek PDF gönder → iki bilgisayardaki yakalamaları ayrı ayrı kaydet (`server_insecure.pcapng` / `client_insecure.pcapng`).
+4. **Güvenli Mod (`ml-kem-768`) + İz Sabitleme Testi:** İki PC'de **yeni Wireshark yakalaması başlat** → sunucuda `/secure ml-kem-768`, ardından `/status` yaz → ekrandaki **64 karakterlik `Ed25519 Fingerprint`** değerini iki istemcinin bağlantı ayarlarına yapıştır → yeniden bağlan → **aynı** metin + PDF'i gönder → kayıtları sakla (`server_secure_mlkem.pcapng` / `client_secure_mlkem.pcapng`).
+   - *Sunucu yeniden başlatılırsa yeni kimlik üretir; `/status` ile güncel izi yeniden kopyala.*
+5. **MITM Kimlik Demosu (`/mitm-demo`):** Sunucu terminalinde `/mitm-demo` yaz. Ekranda iki geçici örnek kimlikle (`A` gerçek sunucu, `B` sahte sunucu) şu 3 sonuç görünür:
+   - `1. A imzası, A sabit -> KABUL` *(imza ve sabitlenmiş kimlik eşleşti)*
+   - `2. B imzası, iz boş  -> KABUL` *(sahte sunucunun kendi imzası geçerli ama beklenen iz kontrol edilmedi!)*
+   - `3. B imzası, A sabit -> RET` *(parmak izi eşleşmediği için sahte sunucu anında reddedildi)*
+
+---
+
 # BÖLÜM B — DETAYLI TEKNİK REFERANS
 
 Bu bölüm, projedeki tüm dosyaların görevini, mesajın baştan sona nasıl paketlenip yönlendirildiğini, el sıkışma (handshake) protokolünü, framing ve AES-GCM bayt anatomisini ve tüm komutları eksiksiz teknik ayrıntısıyla içerir.
@@ -126,7 +158,7 @@ Bu bölüm, projedeki tüm dosyaların görevini, mesajın baştan sona nasıl p
 
 | Katman | Dosya | Görevi |
 |---|---|---|
-| **Giriş Noktası (Server)** | `src/server/main.py` | `config/server.json` okur, `RelayServer` başlatır, güvenli modda Ed25519 fingerprint basar (`--non-interactive` ile systemd uyumlu). |
+| **Giriş Noktası (Server)** | `src/server/main.py` & `src/server/identity_demo.py` | `config/server.json` okur, `RelayServer` başlatır, canlı `/insecure`, `/secure <alg>`, `/status`, `/mitm-demo` komutlarını ve çevrimdışı MITM demosunu çalıştırır (`--non-interactive` uyumlu). |
 | **Sunucu Relay & Hub** | `src/server/relay.py` | İstemcileri kaydeder (`client-a`, `client-b`), handshake yürütür, gelen veriyi çözer/yazar/kaydeder ve alıcının anahtarıyla yeniden şifreleyip iletir. |
 | **Giriş Noktası (Client CLI)** | `src/clients/client-app/main.py` | Terminal CLI sarmalayıcısı (`ClientCore` kullanır). |
 | **Client Core (Soyutlanmış)** | `src/clients/client-app/application/client_core.py` | Terminal I/O'dan bağımsız `ClientCore`; `connected`, `message_received`, `file_progress`, `file_received`, `ack`, `error` event'leri üretir. |
@@ -144,7 +176,7 @@ Bu bölüm, projedeki tüm dosyaların görevini, mesajın baştan sona nasıl p
 | **Ölçüm & Benchmark** | `src/shared/crypto/metrics.py`, `src/shared/crypto/benchmark_runner.py`, `scripts/run_benchmarks.py` | `Stopwatch`, `KeyExchangeMetrics`, `KeyExchangeBenchmarkRunner` (`4×10` ölçüm, `results/` CSV/JSON export). |
 | **Wireshark Analizi** | `scripts/analyze_wireshark_captures.py`, `docs/WIRESHARK.md`, `captures/` | `.pcapng` dosyalarındaki açık metin / şifreli çerçeve tespiti ve 4 algoritma L2–L4 tel boyutu analizi. |
 | **Manuel AES (Kütüphanesiz)** | `experiments/manual_aes/mehmet_aes.py`, `yusuf_aes.py` | S-Box, GF(2⁸), ShiftRows, MixColumns, KeyExpansion ile elle yazılmış AES + NIST testleri (`MANUEL_AES_RAPORU.md`). |
-| **Ayarlar & AWS Altyapı** | `config/*.json`, `infra/cryptology.service`, `infra/deploy.sh`, `infra/update_server.sh`, `scripts/verify_remote_server.py` | Port/IP/chunk ayarları, AWS Ubuntu EC2 systemd servis kurulumu ve uzak sunucu smoke doğrulama aracı. |
+| **Ayarlar & Sunucu Araçları** | `config/*.json`, `infra/`, `scripts/verify_remote_server.py` | Port/IP/chunk ayarları, isteğe bağlı Linux `systemd` servis dosyaları ve uzak sunucu smoke doğrulama aracı. |
 
 ---
 
@@ -341,7 +373,7 @@ powershell -ExecutionPolicy Bypass -File .\desktop\electron\scripts\build-window
 
 ### Benchmark, Wireshark Analizi ve Tüm Testler
 ```powershell
-# Python tüm testler (140 test)
+# Python tüm testler (144 test)
 python -m pytest -v
 
 # Electron tüm testler (20 test)

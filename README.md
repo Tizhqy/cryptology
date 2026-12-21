@@ -50,9 +50,9 @@ cd ../..
 
 ## 3. Hangi Bilgisayarda Hangi Program Çalıştırılır?
 
-Sistem **en az 2 bilgisayarda** (ör. *Bilgisayar 1 / AWS EC2 = Sunucu*, *Bilgisayar 2 ve/veya 3 = Client A ve Client B*) veya tek bilgisayarda `127.0.0.1` üzerinde 3 ayrı terminal/pencere ile çalıştırılabilir.
+Sistem **en az 2 bilgisayarda** (ör. *Bilgisayar 1 = Sunucu*, *Bilgisayar 2 ve/veya 3 = Client A ve Client B* — aynı Wi-Fi/LAN veya herhangi bir uzak ağda) ya da tek bilgisayarda `127.0.0.1` üzerinde 3 ayrı terminal/pencere ile çalıştırılabilir.
 
-### A. Bilgisayar 1 (veya AWS EC2 Ubuntu 24.04) — Sunucu (`RelayServer`)
+### A. Bilgisayar 1 — Sunucu (`RelayServer`)
 
 Sunucu `config/server.json` varsayılanıyla `0.0.0.0:5050` portunu dinler (TCP `5050` portuna güvenlik duvarında yalnız istemci IP'leri için izin verin):
 
@@ -63,7 +63,7 @@ python src/server/main.py --config config/server.json --mode secure --key-exchan
 # Güvensiz mod (Wireshark açık metin karşılaştırması için):
 python src/server/main.py --config config/server.json --mode insecure
 ```
-*(AWS EC2 `systemd` kurulumu için [docs/SETUP_AWS.md](docs/SETUP_AWS.md) rehberine bakın.)*
+*(Sunucu çalışırken yeniden başlatmadan `/insecure`, `/secure <alg>`, `/status`, `/mitm-demo` ve `/quit` komutlarını kullanabilirsiniz.)*
 
 ### B. Bilgisayar 2 (ve İsteğe Bağlı Bilgisayar 3) — İstemciler (`Client A` ve `Client B`)
 
@@ -131,5 +131,5 @@ python scripts/analyze_wireshark_captures.py
 - **Protokol ve Kripto Sözleşmesi:** [docs/PROTOCOL.md](docs/PROTOCOL.md) & [docs/IPC_CONTRACT.md](docs/IPC_CONTRACT.md)
 - **Benchmark Metodolojisi ve Sonuçlar:** [docs/BENCHMARK.md](docs/BENCHMARK.md) & `results/`
 - **Wireshark Yakalama Rehberi:** [docs/WIRESHARK.md](docs/WIRESHARK.md) & `captures/`
-- **AWS EC2 & Windows Kurulum Rehberleri:** [docs/SETUP_AWS.md](docs/SETUP_AWS.md) & [docs/SETUP_WINDOWS.md](docs/SETUP_WINDOWS.md)
+- **Kurulum ve Sunum Rehberleri:** [docs/SETUP_WINDOWS.md](docs/SETUP_WINDOWS.md) & [docs/CHEAT_SHEET.md](docs/CHEAT_SHEET.md)
 - **Etik Kullanım ve Güvenlik Politikası:** [SECURITY.md](SECURITY.md)

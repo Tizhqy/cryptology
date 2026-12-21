@@ -1,7 +1,5 @@
 # GÜVENLİ HABERLEŞME PROJESİ TEKNİK RAPORU
 
-> **Önceki taslak.** Güncel Wi-Fi kayıtları ve sunum adımları için [Wireshark rehberine](../WIRESHARK.md) ve [README dosyasına](../../README.md) bakın. Aşağıdaki AWS ve çift taraflı yakalama ifadeleri doğrulanmadı. EC2 deneyi yapılmadı. İstemcinin Wi-Fi kayıtları henüz eksik.
-
 **Ders:** Kriptoloji / Bilgi Güvenliği  
 **Proje Adı:** Sunucu – İstemci – İstemci Mimarisinde Güvensiz ve Güvenli Mod Haberleşme, Anahtar Dağıtım Yöntemleri (`RSA-2048`, `DH-2048`, `ECDH`, `ML-KEM-768`) Karşılaştırması, Kütüphanesiz AES-128 ve Wireshark Paket Analizi  
 **Kurum:** Karadeniz Teknik Üniversitesi — Of Teknoloji Fakültesi — Yazılım Mühendisliği Bölümü  
@@ -25,29 +23,26 @@ Bu projenin amacı; iki istemci (`Client A` ve `Client B`) ile merkezi bir yönl
 - **Çekirdek Ağ ve Kriptografi Katmanı:** `Python 3.12+` (standart `socket`, `threading`, `struct`, `hashlib`, `hmac`).
 - **Kriptografi Kütüphanesi:** `cryptography==50.0.2` (OpenSSL 4.x tabanlı; `AESGCM`, `RSA-OAEP`, `DH`, `ECDH SECP256R1`, `Ed25519`, `HKDF-SHA256` ve yerel FIPS 203 `ML-KEM-768` desteği).
 - **Masaüstü Kullanıcı Arayüzü:** `Electron 35.x` + `Node.js LTS` (Telegram Desktop benzeri arayüz; `stdin`/`stdout` JSON Lines köprüsü ile Python çekirdeğine bağlı, arayüz katmanında sıfır kripto/soket kodu).
-- **Test ve Doğrulama Altyapısı:** `pytest==9.0.3` (`140` birim, entegrasyon, kontrat, benchmark ve güvenlik testi) ve `node:test` (`20` Electron kontrat, durum yönetimi ve canlı köprü testi).
+- **Test ve Doğrulama Altyapısı:** `pytest==9.0.3` (`144` birim, entegrasyon, kontrat, benchmark ve güvenlik testi) ve `node:test` (`20` Electron kontrat, durum yönetimi ve canlı köprü testi).
 
 ---
 
 ## 2. Sistem Mimarisi
 
-Sistem, istemcilerin birbirine doğrudan bağlanmadığı **Merkezi Hub-ve-Yönlendirici (Relay Hub)** topolojisine sahiptir. Sunucu ayrı bir fiziksel makinede veya **AWS EC2 Ubuntu 24.04 LTS (`x86_64`)** bulut sunucusunda `0.0.0.0:5050` TCP portunu dinler; `Client A` ve `Client B` ise istemci bilgisayarlarında çalışır:
+Sistem, istemcilerin birbirine doğrudan bağlanmadığı **Merkezi Hub-ve-Yönlendirici (Relay Hub)** topolojisine sahiptir. İki bilgisayarlı Wi-Fi/LAN testinde sunucu `Bilgisayar 1` üzerinde `0.0.0.0:5050` TCP portunu (`10.61.187.165:5050`) dinler; `Client A` ve `Client B` ise `Bilgisayar 2` üzerinde (`10.61.187.153`) çalışır:
 
 ```text
-+-----------------------+          TCP :5050           +-------------------------------+
-| Bilgisayar 2 (İstemci)| <=========================>  | Bilgisayar 1 / AWS EC2 Sunucu |
-|  - Client A (Electron |   Oturum Anahtarı: K_A       |  - Ubuntu 24.04 / Windows     |
-|    veya Python CLI)   |   AES-128-GCM Şifreli Kanal  |  - RelayServer (0.0.0.0:5050) |
-+-----------------------+                              |  - Ed25519 Sunucu Kimliği     |
-                                                       |  - K_A ile çöz -> Konsol/Disk |
-+-----------------------+          TCP :5050           |  - K_B ile yeniden şifrele    |
-| Bilgisayar 3 (İstemci)| <=========================>  +-------------------------------+
-|  - Client B (Electron |   Oturum Anahtarı: K_B
-|    veya Python CLI)   |   AES-128-GCM Şifreli Kanal
-+-----------------------+
++-----------------------------------+          TCP :5050           +-------------------------------+
+| Bilgisayar 2 (İstemciler)         | <=========================>  | Bilgisayar 1 (Sunucu)         |
+|  IP: 10.61.187.153 (Wi-Fi LAN)    |   Oturum Anahtarı: K_A, K_B  |  IP: 10.61.187.165:5050       |
+|  - Client A (Electron / CLI)      |   AES-128-GCM Şifreli Kanal  |  - RelayServer (0.0.0.0:5050) |
+|  - Client B (Electron / CLI)      |                              |  - Ed25519 Sunucu Kimliği     |
++-----------------------------------+                              |  - K_A ile çöz -> Konsol/Disk |
+                                                                   |  - K_B ile yeniden şifrele    |
+                                                                   +-------------------------------+
 ```
 
-- **Ağ İzolasyonu:** AWS EC2 üzerinde gelen trafik `/32` CIDR kurallarıyla yalnızca yönetici (`TCP 22`) ve test istemcilerinin (`TCP 5050`) açık IP adresleriyle sınırlandırılmıştır.
+- **Ağ İzolasyonu:** Sunucu bilgisayarında Windows Defender Firewall üzerinden yalnızca yerel test ağı için `TCP 5050` gelen bağlantısına izin verilmiştir.
 - **TCP Çerçeveleme (`framing.py`):** TCP kesintisiz bir bayt akışı olduğundan her mesaj `[4-bayt Big-Endian Başlık Uzunluğu] + [UTF-8 JSON Başlık] + [İkili Yük (Payload)]` yapısıyla çerçevelenir.
 - **Electron <-> Python İzolasyonu:** Masaüstü arayüzü `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true` güvenlik politikasıyla çalışır ve `client_bridge.py` sürecini kabuksuz (`shell: false`) başlatarak `stdin`/`stdout` üzerinden satır bazlı JSON (`NDJSON`) mesajlarıyla haberleşir.
 
@@ -105,7 +100,7 @@ Uygulama başlangıçta seçilebilen dört anahtar dağıtım yöntemini ortak `
 ### 4.2. Sonuçların Yorumu
 - **Anahtar Üretim Süresi:** `RSA-2048` sunucu tarafında iki büyük rastgele asal sayının ($p, q$) olasılıksal asallık testleriyle bulunmasını gerektirdiğinden `28.69 ms` ile açık ara en maliyetli yöntemdir. İstemci tarafında ise RSA yalnızca 16 rastgele bayt ürettiğinden `0.003 ms` sürer. `ECDH P-256` toplam `0.081 ms` ile en hızlı anahtar üretimine sahiptir.
 - **Anahtar Değişim Süresi:** `ECDH P-256` (`0.64 ms`) en hızlı el sıkışmayı sağlarken, kuantum sonrası **`ML-KEM-768` (`1.39 ms`)** polinom halka aritmetiği sayesinde klasik `RSA-2048`'den (`1.51 ms`) bile hızlı tamamlanmıştır. `DH-2048`'in `56.10 ms` sürmesinin nedeni, hem istemci hem sunucunun güvenli alt grup üyeliğini doğrulamak için ek 2048-bitlik $y^q \bmod p$ modüler üs alma işlemi yapmasıdır.
-- **Paket Boyutu ve TCP MSS Etkisi:** `ECDH` `722 B` uygulama çerçevesiyle en düşük ağ yükünü üretir. `ML-KEM-768` ise `1184 B` açık anahtar + `1088 B` şifreli metin nedeniyle `2886 B` uygulama verisi üretir; ayrıca `1508 B` büyüklüğündeki `server_public_key` çerçevesi standart Ethernet TCP `MSS = 1460 B` sınırını aştığı için ağ katmanında 2 TCP veri segmentine bölünerek Wireshark toplamını `3264 B` seviyesine çıkarır.
+- **Paket Boyutu ve TCP MSS Etkisi:** `ECDH` `722 B` uygulama çerçevesiyle en düşük ağ yükünü üretir. `ML-KEM-768` ise `1184 B` açık anahtar + `1088 B` şifreli metin nedeniyle `2886 B` uygulama verisi üretir; ayrıca `1495 B` büyüklüğündeki `server_public_key` çerçevesi standart Ethernet TCP `MSS = 1460 B` sınırını aştığı için ağ katmanında 2 TCP veri segmentine bölünerek Wireshark toplamını `3264 B` seviyesine çıkarır.
 
 ### 4.3. Kuantum Dayanıklılığı Analizi
 Klasik açık anahtarlı sistemlerden `RSA-2048` büyük tam sayıların çarpanlara ayrılması (IFP), `DH-2048` sonlu cisim ayrık logaritma (DLP) ve `ECDH P-256` eliptik eğri ayrık logaritma (ECDLP) problemlerinin zorluğuna dayanır. Yeterli mantıksal kübite sahip bir kuantum bilgisayarda **Shor Algoritması**, bu üç problemi de polinom zamanda çözerek klasik anahtar değişimlerini tamamen kırar; bu durum bugün kaydedilen şifreli trafiğin gelecekte çözülmesi (*"Şimdi Topla, Sonra Çöz" — Harvest Now, Decrypt Later*) riskini doğurur. Buna karşılık **Kyber (`ML-KEM-768`, NIST FIPS 203)**, hem klasik hem kuantum bilgisayarlara karşı üstel zorluğunu koruyan **Modül Hatalı Öğrenme (Module-Learning With Errors — MLWE)** kafes problemine dayanır. Simetrik tarafta ise **Grover Algoritması** yalnızca kaba kuvvet aramasını karekök oranında hızlandırdığından `AES-128-GCM` pratik güvenliğini korumaya devam eder.
@@ -138,7 +133,7 @@ Grup tarafından kriptografi kütüphanesi kullanılmadan saf Python ile `experi
 
 ## 6. Wireshark Paket Analizi
 
-Paket yakalamaları `tcp.port == 5050` filtresiyle istemci (Windows Wireshark) ve sunucu (Ubuntu `dumpcap`) taraflarında gerçekleştirilmiş ve `scripts/analyze_wireshark_captures.py` ile doğrulanmıştır:
+Paket yakalamaları `tcp.port == 5050` filtresiyle istemci (Windows Wireshark loopback) ve sunucu (Windows Wi-Fi `10.61.187.165:5050`) taraflarında gerçekleştirilmiş ve `scripts/analyze_wireshark_captures.py` ile doğrulanmıştır:
 
 1. **Güvensiz Mod (`captures/insecure-client.pcapng` ve `captures/insecure/`):**
    - Gerçek yakalama analizinde `5050` portunda `14` TCP paketi (`1554 B` toplam tel boyutu; `774 B` uygulama çerçevesi yükü ve `780 B` Ethernet/IPv4/TCP + SYN opsiyon/ACK/FIN başlık yükü) kaydedilmiştir.
@@ -164,8 +159,8 @@ Paket yakalamaları `tcp.port == 5050` filtresiyle istemci (Windows Wireshark) v
 
 ## 7. Karşılaşılan Sorunlar ve Çözümler
 
-1. **TCP Akışında Parçalı Paketler (Message Framing):** Büyük PDF dilimleri ve `1508 B` boyutundaki `ML-KEM-768` el sıkışma paketleri tek `recv()` çağrısında tam gelmediği için `_receive_exactly()` döngüsü ve 4-bayt uzunluk ön-ekli çerçeveleme geliştirildi.
-2. **Güvenlik Duvarı ve Bulut Erişimi:** İki farklı bilgisayarda bağlantı kurarken Windows Defender Firewall ve AWS Security Group kaynaklı zaman aşımları, yalnızca istemci IP'lerine (`/32`) TCP `5050` izni tanımlanarak ve `scripts/verify_remote_server.py` tanı aracı yazılarak çözüldü.
+1. **TCP Akışında Parçalı Paketler (Message Framing):** Büyük PDF dilimleri ve `1495 B` boyutundaki `ML-KEM-768` el sıkışma paketleri tek `recv()` çağrısında tam gelmediği için `_receive_exactly()` döngüsü ve 4-bayt uzunluk ön-ekli çerçeveleme geliştirildi.
+2. **Güvenlik Duvarı ve Çoklu Bilgisayar Bağlantısı:** İki farklı bilgisayarda aynı Wi-Fi ağında bağlantı kurarken Windows Defender Firewall kaynaklı zaman aşımları, yalnızca yerel test ağı için TCP `5050` izni tanımlanarak ve `scripts/verify_remote_server.py` tanı aracı yazılarak çözüldü.
 3. **Kuantum Sonrası Kütüphane Kurulumu (`ML-KEM-768`):** Harici C derleyicisi gerektiren `liboqs` sarmalayıcılarının Windows'ta çıkardığı derleme hataları, OpenSSL 4.x içeren `cryptography==50.0.2` paketinin yerel FIPS 203 `ML-KEM-768` API'si kullanılarak platform-bağımsız biçimde giderildi.
 4. **Windows Türkçe UTF-8 Alt Süreç Kodlaması:** Electron ile Python köprüsü arasında Türkçe karakterlerin (`ğüşıöç`) Windows varsayılan `cp1254` kod sayfasında bozulması, süreç başlatılırken `PYTHONUTF8=1` ve `PYTHONUNBUFFERED=1` ortam değişkenleri zorunlu kılınarak çözüldü.
 
@@ -184,13 +179,13 @@ Bu çalışmada hibrit kriptografinin hem kuramsal hem de ağ mühendisliği boy
 
 | Grup Üyesi | Sorumluluk Alanları |
 |---|---|
-| **Yusuf Tan DURMUŞ (`445841`)** | Kütüphanesiz AES-128 (`yusuf_aes.py`, matematiksel analiz), `RSA-2048 OAEP` modülü ve TCP el sıkışma entegrasyonu, `perf_counter_ns` `4×10` benchmark altyapısı ve `results/` ölçümleri, güvenlik negatif testleri (`tests/security/`), Electron Telegram arayüzü ve `shell: false` canlı Python IPC köprüsü, AWS `/32` güncelleme/doğrulama araçları ve teknik rapor. |
-| **Mehmet Eren BAYRAKTAR (`458364`)** | TCP uzunluk-ön-ekli çerçeveleme (`framing.py`) ve `RelayServer` çekirdeği, `AES-128-GCM` yön kapsamlı güvenli kanal ve çift ACK protokolü, `Ed25519` sunucu kimlik doğrulaması, `DH-2048`, `ECDH P-256` ve `ML-KEM-768` sağlayıcıları, ayrıştırılmış `ClientCore` & `JsonLinesIpcBridge` (`ipc_bridge.py`) ve `mehmet_aes.py` çoklu anahtar deneyleri. |
+| **Yusuf Tan DURMUŞ (`445841`)** | Kütüphanesiz AES-128 (`yusuf_aes.py`, matematiksel analiz), `RSA-2048 OAEP` modülü ve TCP el sıkışma entegrasyonu, `perf_counter_ns` `4×10` benchmark altyapısı ve `results/` ölçümleri, güvenlik negatif testleri (`tests/security/`), Electron Telegram arayüzü ve `shell: false` canlı Python IPC köprüsü, uzak sunucu doğrulama araçları ve teknik rapor. |
+| **Mehmet Eren BAYRAKTAR (`458364`)** | TCP uzunluk-ön-ekli çerçeveleme (`framing.py`) ve `RelayServer` çekirdeği, `AES-128-GCM` yön kapsamlı güvenli kanal ve çift ACK protokolü, `Ed25519` sunucu kimlik doğrulaması ve çevrimdışı `/mitm-demo`, `DH-2048`, `ECDH P-256` ve `ML-KEM-768` sağlayıcıları, ayrıştırılmış `ClientCore` & `JsonLinesIpcBridge` (`ipc_bridge.py`), canlı sunucu mod geçişi ve `mehmet_aes.py` çoklu anahtar deneyleri. |
 | **Ömer Eren HALİLOĞLU (`445851`)** | Çoklu bilgisayar istemci testleri, paket yakalama ve doğrulama senaryoları, rapor inceleme ve sunum hazırlığı desteği. |
 
 **Gerçek GitHub Commit Özeti (`git shortlog -sn --all`):**
-- `Tizhqy` (Mehmet Eren BAYRAKTAR): `37` commit
-- `YusufTanDURMUS` / `Yusuf` (Yusuf Tan DURMUŞ): `37` commit (`29` `YusufTanDURMUS` + `8` ilk `Yusuf` commit'i)
+- `Tizhqy` (Mehmet Eren BAYRAKTAR): `53` commit
+- `YusufTanDURMUS` / `Yusuf` (Yusuf Tan DURMUŞ): `50` commit (`42` `YusufTanDURMUS` + `8` ilk `Yusuf` commit'i)
 
 *(Teslim öncesi güncel tam liste `git log --all --format="%h | %an | %ad | %s" --date=short` komutuyla doğrulanabilir.)*
 

@@ -195,9 +195,10 @@ Bu çalışmada hibrit kriptografinin hem kuramsal hem de ağ mühendisliği boy
 | **Mehmet Eren BAYRAKTAR (`458364`)** | TCP uzunluk-ön-ekli çerçeveleme (`framing.py`) ve `RelayServer` çekirdeği, `AES-128-GCM` yön kapsamlı güvenli kanal ve çift ACK protokolü, `Ed25519` sunucu kimlik doğrulaması ve çevrimdışı `/mitm-demo`, `DH-2048`, `ECDH P-256` ve `ML-KEM-768` sağlayıcıları, ayrıştırılmış `ClientCore` & `JsonLinesIpcBridge` (`ipc_bridge.py`), canlı sunucu mod geçişi ve `mehmet_aes.py` çoklu anahtar deneyleri. |
 | **Ömer Eren HALİLOĞLU (`445851`)** | Çoklu bilgisayar istemci testleri, paket yakalama ve doğrulama senaryoları, rapor inceleme ve sunum hazırlığı desteği. |
 
-**Gerçek GitHub Commit Özeti (`git shortlog -sn --all`):**
-- `Tizhqy` (Mehmet Eren BAYRAKTAR): `53` commit
-- `YusufTanDURMUS` / `Yusuf` (Yusuf Tan DURMUŞ): `50` commit (`42` `YusufTanDURMUS` + `8` ilk `Yusuf` commit'i)
+**Gerçek GitHub Commit Özeti (`master` dalı, `d53585f` itibarıyla — toplam `98` commit: `88` normal + `10` birleştirme):**
+- `Tizhqy` (Mehmet Eren BAYRAKTAR): `59` toplam (`49` normal + `10` birleştirme)
+- `YusufTanDURMUS` / `Yusuf` (Yusuf Tan DURMUŞ): `39` toplam (`31` `YusufTanDURMUS` + `8` ilk `Yusuf` commit'i)
+- Tüm dallar (`git shortlog -sn --all`): `Tizhqy` `59`, `YusufTanDURMUS` + `Yusuf` `52` (`44` + `8`).
 
 *(Teslim öncesi güncel tam liste `git log --all --format="%h | %an | %ad | %s" --date=short` komutuyla doğrulanabilir.)*
 

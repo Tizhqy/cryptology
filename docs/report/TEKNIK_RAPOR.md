@@ -133,27 +133,39 @@ Grup tarafından kriptografi kütüphanesi kullanılmadan saf Python ile `experi
 
 ## 6. Wireshark Paket Analizi
 
-Paket yakalamaları `tcp.port == 5050` filtresiyle istemci (Windows Wireshark loopback) ve sunucu (Windows Wi-Fi `10.61.187.165:5050`) taraflarında gerçekleştirilmiş ve `scripts/analyze_wireshark_captures.py` ile doğrulanmıştır:
+Paket yakalamaları `tcp.port == 5050` filtresiyle iki bilgisayarlı Wi-Fi deneyinde (Sunucu: `10.61.187.165:5050`, İstemci: `10.61.187.153`) beş modun tamamında hem istemci hem sunucu tarafında gerçekleştirilmiş ve `scripts/analyze_wireshark_captures.py` ile doğrulanmıştır:
 
-1. **Güvensiz Mod (`captures/insecure-client.pcapng` ve `captures/insecure/`):**
-   - Gerçek yakalama analizinde `5050` portunda `14` TCP paketi (`1554 B` toplam tel boyutu; `774 B` uygulama çerçevesi yükü ve `780 B` Ethernet/IPv4/TCP + SYN opsiyon/ACK/FIN başlık yükü) kaydedilmiştir.
-   - Wireshark *Follow -> TCP Stream* incelendiğinde JSON başlıklarının yanı sıra gönderilen metin mesajları ve PDF dosyasının `%PDF-1.4` başlığı ile içerik baytları **tamamen açık ve okunabilir** durumdadır.
+1. **Güvensiz Mod (`captures/client_insecure.pcapng` ve `captures/insecure/server_insecure.pcapng`):**
+   - `Frame 43` (`10.61.187.153:60129 -> 10.61.187.165:5050`) incelendiğinde JSON başlığı ve `23 B` `"selam dostum nasılsın"` metni ile `%PDF-1.4` dosya başlığı ASCII panelinde **tamamen açık ve okunabilir** durumdadır.
 2. **Güvenli Mod (`captures/rsa/`, `captures/dh/`, `captures/ecdh/`, `captures/mlkem/`):**
-   - El sıkışma aşamasında yalnızca açık anahtar/kapsülleme değerleri ve Ed25519 imzaları görülür; oturum anahtarı ($K_A, K_B$) ağ üzerinden asla açık geçmez.
-   - Uygulama çerçevelerinde başlık `"encrypted":true,"seq":...` içerirken yük kısmı yüksek entropili `12 B Nonce || Ciphertext || 16 B GCM Tag` dizisinden oluşur; ne mesaj metni ne de `%PDF-1.4` imzası okunabilir.
-   - Sunucu yakalamasında `Client A -> Sunucu` paketlerindeki şifreli yük ile `Sunucu -> Client B` paketlerindeki şifreli yük birbirinden tamamen farklıdır; bu durum sunucunun veriyi $K_A$ ile çözüp $K_B$ ve yeni bir nonce ile yeniden şifrelediğini doğrudan kanıtlar.
+   - `ML-KEM-768` istemci kaydında (`Frame 124`, port `64057 -> 5050`) el sıkışmasındaki `1.495 B` sunucu yanıtı `MSS=1460` nedeniyle `1.460 + 35 B` olarak bölünür; uygulama yükü `51 B` (`12 B Nonce + 23 B Ciphertext + 16 B GCM Tag`) olarak okunamaz biçimdedir.
+   - Sunucu kaydında (`captures/mlkem/server_secure_mlkem.pcapng`) aynı `message_id` (`857f30c6076d4e678d5b9715f6ec767b`) değerini taşıyan ardışık **`Frame 350`** (`A -> Sunucu`, yön `0x01`, `01 47 d3 b2 ... | 73 13 ad df ... 05 62 3f`) ve **`Frame 351`** (`Sunucu -> B`, `0.63 ms` sonra, yön `0x02`, `02 5d 81 f9 ... | 45 2c 61 df ... dd 5d 4a`) birbirinden tamamen farklı şifreli baytlara sahiptir; bu durum sunucunun veriyi $K_A$ ile çözüp $K_B$ ve yeni bir nonce ile yeniden şifrelediğini doğrudan kanıtlar.
 
-3. **5 Senaryo Gerçek Yakalama Özeti (Aynı Sentetik Metin + `16.291 B` Sentetik PDF, `tcp.port == 5050`):**
+3. **5 Mod Çift Taraflı Wi-Fi Yakalama Özeti (`tcp.port == 5050`):**
 
-| Yakalama Dosyası | Paket | Toplam Tel (`Byte`) | TCP Yükü (`Byte`) | Açık Metin / `%PDF-1.4` | Şifreli Çerçeve (`encrypted:true`) |
-|---|---|---|---|---|---|
-| `captures/insecure/client_insecure.pcapng` | `62` | `38.883` | `36.107` | **Görünür (`True`)** | `False` |
-| `captures/ecdh/client_secure_ecdh.pcapng` | `74` | `42.072` | `38.768` | **Gizli (`False`)** | `True` |
-| `captures/dh/client_secure_dh.pcapng` | `74` | `42.870` | `39.566` | **Gizli (`False`)** | `True` |
-| `captures/rsa/client_secure_rsa.pcapng` | `74` | `43.270` | `39.966` | **Gizli (`False`)** | `True` |
-| `captures/mlkem/client_secure_mlkem.pcapng` | `74` | `46.424` | `43.120` | **Gizli (`False`)** | `True` |
+| Mod | İstemci Dosyası | Sunucu Dosyası | Paket (`İ / S`) | TCP Yükü (`Byte`, `İ / S`) | `%PDF-` | `encrypted:true` |
+|---|---|---|---|---|---|---|
+| **Güvensiz\*** | `captures/client_insecure.pcapng` | `captures/insecure/server_insecure.pcapng` | `952 / 791` | `1.401.048 / 1.401.048` | **Var** | `Yok` |
+| **RSA-2048** | `captures/rsa/client_secure_rsa.pcapng` | `captures/rsa/server_secure_rsa.pcapng` | `1.004 / 874` | `1.428.827 / 1.430.287` | **Yok** | `Var` |
+| **DH-2048** | `captures/dh/client_secure_dh.pcapng` | `captures/dh/server_secure_dh.pcapng` | `989 / 826` | `1.433.902 / 1.433.902` | **Yok** | `Var` |
+| **ECDH P-256** | `captures/ecdh/client_secure_ecdh.pcapng` | `captures/ecdh/server_secure_ecdh.pcapng` | `1.035 / 786` | `1.425.823 / 1.425.823` | **Yok** | `Var` |
+| **ML-KEM-768** | `captures/mlkem/client_secure_mlkem.pcapng` | `captures/mlkem/server_secure_mlkem.pcapng` | `1.066 / 864` | `1.432.665 / 1.432.665` | **Yok** | `Var` |
 
-*(Not: Final PDF çıktısı alınırken İstemci ve Sunucu Wireshark "Follow TCP Stream" ekran görüntüleri Şekil 6.1 [Güvensiz Açık Metin] ve Şekil 6.2 [Güvenli AES-128-GCM Şifreli Akış] olarak bu bölüme eklenir.)*
+*(\*Not: `captures/insecure/client_insecure.pcapng` dosyası `62` paketlik önceki yerel loopback kaydıdır; Wi-Fi sunucu kaydıyla eşleşen istemci kaydı `captures/client_insecure.pcapng` konumundadır.)*
+
+4. **Wireshark Ekran Görüntüleri:**
+
+![Şekil 6.1 — İstemci tarafı güvensiz mod (Frame 43, açık metin)](images/fig_6_1_client_insecure.png)
+*Şekil 6.1. İstemci tarafı güvensiz mod (`captures/client_insecure.pcapng`, Frame 43): `"selam dostum nasılsın"` metni ağda açıkça okunur.*
+
+![Şekil 6.2 — İstemci tarafı güvenli mod ML-KEM-768 (Frame 124, şifreli yük)](images/fig_6_2_client_secure_mlkem.png)
+*Şekil 6.2. İstemci tarafı `ML-KEM-768` + `AES-128-GCM` (`captures/mlkem/client_secure_mlkem.pcapng`, Frame 124): `1.495 B` el sıkışma yanıtı `1.460 + 35 B` olarak bölünür; metin `51 B` şifreli yük halinde taşınır.*
+
+![Şekil 6.3a — Sunucu gelen çerçeve (Frame 350, K_A ile şifreli)](images/fig_6_3a_server_in_mlkem.png)
+*Şekil 6.3a. Sunucu tarafı gelen çerçeve (`captures/mlkem/server_secure_mlkem.pcapng`, Frame 350, yön `0x01`): istemci `Frame 124` ile birebir aynı şifreli baytlar.*
+
+![Şekil 6.3b — Sunucu giden çerçeve (Frame 351, K_B ile yeniden şifreli)](images/fig_6_3b_server_out_mlkem.png)
+*Şekil 6.3b. Sunucu tarafı giden çerçeve (`captures/mlkem/server_secure_mlkem.pcapng`, Frame 351, `0.63 ms` sonra, yön `0x02`): aynı `message_id` için yeni nonce ve tamamen farklı şifreli metin/etiket.*
 
 ---
 
@@ -200,10 +212,11 @@ Bu çalışmada hibrit kriptografinin hem kuramsal hem de ağ mühendisliği boy
 4. Kivinen, T., Kojo, M., *More Modular Exponential (MODP) Diffie-Hellman groups for Internet Key Exchange (IKE)*, IETF RFC 3526, 2003.
 5. Python Cryptographic Authority (PyCA), *`cryptography` 50.0.2 Documentation*, https://cryptography.io/
 
-### B. Wireshark `.pcapng` ve Ölçüm Dosyaları Dizini
-- `captures/insecure-client.pcapng` ve `captures/insecure/` — Güvensiz mod istemci/sunucu paket kayıtları
-- `captures/rsa/` — Güvenli mod `RSA-2048 OAEP` + `AES-128-GCM` istemci/sunucu kayıtları
-- `captures/dh/` — Güvenli mod `DH-2048` + `AES-128-GCM` istemci/sunucu kayıtları
-- `captures/ecdh/` — Güvenli mod `ECDH P-256` + `AES-128-GCM` istemci/sunucu kayıtları
-- `captures/mlkem/` — Güvenli mod `ML-KEM-768` + `AES-128-GCM` istemci/sunucu kayıtları
+### B. Wireshark `.pcapng`, Ekran Görüntüleri ve Ölçüm Dosyaları Dizini
+- `captures/client_insecure.pcapng` ve `captures/insecure/server_insecure.pcapng` — Güvensiz mod Wi-Fi istemci/sunucu kayıtları (`captures/insecure/client_insecure.pcapng`: `62` paketlik önceki yerel loopback kaydı; `captures/insecure-client.pcapng`: önceki Linux metin kaydı)
+- `captures/rsa/client_secure_rsa.pcapng` ve `captures/rsa/server_secure_rsa.pcapng` — Güvenli mod `RSA-2048 OAEP` + `AES-128-GCM` istemci/sunucu kayıtları
+- `captures/dh/client_secure_dh.pcapng` ve `captures/dh/server_secure_dh.pcapng` — Güvenli mod `DH-2048` + `AES-128-GCM` istemci/sunucu kayıtları
+- `captures/ecdh/client_secure_ecdh.pcapng` ve `captures/ecdh/server_secure_ecdh.pcapng` — Güvenli mod `ECDH P-256` + `AES-128-GCM` istemci/sunucu kayıtları
+- `captures/mlkem/client_secure_mlkem.pcapng` ve `captures/mlkem/server_secure_mlkem.pcapng` — Güvenli mod `ML-KEM-768` + `AES-128-GCM` istemci/sunucu kayıtları
+- `docs/report/images/fig_6_1_client_insecure.png`, `fig_6_2_client_secure_mlkem.png`, `fig_6_3a_server_in_mlkem.png`, `fig_6_3b_server_out_mlkem.png` — Raporda kullanılan Wireshark ekran görüntüleri
 - `results/benchmark_raw.csv`, `results/benchmark_summary.csv`, `results/benchmark_summary.json` — `4 × 10` gerçek el sıkışma ölçümleri

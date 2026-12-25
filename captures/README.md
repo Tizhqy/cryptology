@@ -1,6 +1,6 @@
 # Wireshark Captures
 
-Gercek `.pcapng` dosyalari bilerek Git'e eklenmez; `.gitignore` tarafindan dislanir. Her capture icin su bilgileri `docs/wireshark` altinda yazin:
+Gercek `.pcapng` dosyalari bilerek Git'e eklenmez; `.gitignore` tarafindan dislanir. Her capture icin su bilgileri `docs/wireshark` altinda yazin: EKLİYOZ HOCA OYLE ISTIYOR
 
 - Mod ve key exchange yontemi
 - Yakalama yapilan bilgisayar

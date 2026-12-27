@@ -399,3 +399,72 @@ python scripts/analyze_wireshark_captures.py
 - **"Neden `ClientCore` ile `client_bridge.py` ayrıldı?"** → Terminal I/O (`input`/`print`) ile ağ/kripto mantığını ayırmak için. Electron `client_bridge.py` üzerinden `stdout`'ta saf JSON Lines event'leri okur; loglar `stderr`'e gider ve `run_benchmark` aktif sohbeti bozmadan izole loopback oturumda çalışır.
 - **"Wireshark'ta neden 28 byte fazla veri görünüyor?"** → AES-128-GCM her frame payload'unun başına 12 byte nonce ve sonuna 16 byte authentication tag eklediği için tam +28 byte ek yük vardır.
 - **"Manuel AES çıktısı neden kütüphaneli AES-GCM çıktısıyla birebir aynı hex değil?"** → Manuel kod tek blok ECB veya PKCS#7 padding'li CBC kullanır; ağdaki kütüphaneli AES ise padding gerektirmeyen GCM modunu, 12B nonce'u ve 16B doğrulama tag'ini kullanır. Tek blok ECB modunda (ve aynı IV + PKCS#7 ile CBC'de) manuel AES çıktımız `cryptography` ve NIST FIPS-197 test vektörleriyle %100 birebir eşleşir.
+
+
+---
+
+## B.8. Sunum Öncesi 24 Soru – Kısa & Sade Cevaplar
+
+### A. Ana Akış & Sıra
+1. **Güvenli modda `A → B` `"Selam"` akışı nasıldır?**
+   `A` bağlanıp kayıt olur (`register` → `registered`) → Sunucuyla kendi anahtarını (`K_A`) kurar → Mesajı `K_A` ile şifreleyip yollar → Sunucu `K_A` ile çözer, `"aldım"` (`server_received`) der → `K_B` ile yeniden şifreleyip `B`'ye yollar → `B` alıp `delivery_ack` yollar → Sunucu `A`'ya `"iletildi"` (`receiver_delivered`) bildirimi döner.
+2. **`A` ve `B` aynı AES anahtarını mı kullanır? Bu E2EE mi?**
+   Hayır. `A` ile sunucu `K_A`, `B` ile sunucu `K_B` kullanır. Sunucu mesajı çözüp görebildiği için **uçtan uca şifreli (E2EE) değildir**; güvenilir merkezi sunucu (`hop-by-hop`) mimarisidir. *(4 yöntem sadece bu ilk `16 B` anahtarı kurar; 11 alt anahtar AES'in kendi işidir.)*
+3. **PDF hangi 3 aşamada gider, parçalar kaçar bayt, bozulmadığı nasıl anlaşılır?**
+   `file_start` → `file_chunk` (**`4.096 B`** parçalar, maks. `5 MiB`) → `file_complete`. Dosyanın bütünlüğü **`SHA-256`** özetiyle doğrulanır.
+
+### B. Kavramlar
+4. **`HKDF-SHA256` ile `HMAC` (`key_confirm`) farkı nedir?**
+   `HKDF-SHA256`, `DH/ECDH/ML-KEM` ortak sırrını **`16 B` AES anahtarına çevirir**. `HMAC` (`key_confirm`) ise el sıkışma sonunda *"ikimiz de aynı anahtarı bulduk mu?"* diye **teyit eder**.
+5. **`AAD` nedir, açık mı gider, değiştirilirse ne olur?**
+   JSON başlığındaki `sender`, `receiver`, `seq`, `message_type` gibi üst bilgilerdir. Ağda **açık** gider ama `GCM` etiketine bağlıdır; biri değiştirirse paket reddedilir.
+6. **`12 B Nonce` içinde ne var, neden hep farklı olmalı?**
+   `1 B` yön (`0x01` C→S, `0x02` S→C) + `3 B` rastgele tuz + `8 B` sıra no (`seq`). Aynı anahtarla tekrarlanırsa iki şifreli mesaj XOR'lanıp çözülebilir.
+7. **`Ed25519` varken neden parmak izi sabitleme (`pinning`) yaptık?**
+   Sahte bir sunucu (**MITM**) da kendi anahtarıyla geçerli `Ed25519` imzası atabilir. Sunucudaki `/status` parmak izini istemciye girince sahte sunucu anında reddedilir.
+
+### C. 4 Anahtar Dağıtım Yöntemi & Benchmark
+8. **4 yöntemin benchmark özeti nedir?**
+   - **`RSA-2048`:** **Üretim en yavaş** (`28.70 ms`, büyük asal sayı bulma).
+   - **`DH-2048`:** **Değişim en yavaş** (`56.10 ms`, 2048-bit alt grup kontrolü).
+   - **`ECDH P-256`:** **En hızlı (`0.64 ms`) ve en küçük (`722 B`)**.
+   - **`ML-KEM-768`:** **En büyük (`2.886 B`)**; `1.495 B` sunucu yanıtı Ethernet'in **`MSS=1460 B`** sınırını aştığı için **`1460 + 35 B`** olarak 2 TCP parçasına bölünür.
+9. **Kuantum bilgisayarları neyi nasıl kırar?**
+   Klasik yöntemleri (`RSA`, `DH`, `ECDH`) **`Shor`** algoritması kırar. `ML-KEM-768` **kafes (`Module-LWE`)** problemine dayanır (dayanıklıdır). `AES-128`'i etkileyen ise **`Grover`** algoritmasıdır (kırmaz, sadece kaba kuvveti hızlandırır; `AES-128` hâlâ güvenlidir).
+
+### D. Manuel AES, Wireshark & Mimari
+10. **Manuel AES'te `1–9.` tur ile `10.` tur farkı ve `+28 B` nedir?**
+    `1–9.` turlar: `SubBytes → ShiftRows → MixColumns → AddRoundKey`. `10.` turda **`MixColumns` yoktur**. Ağdaki `AES-128-GCM` paketindeki `+28 B` = **`12 B` nonce + `16 B` tag**'dir (`padding` yoktur).
+11. **`Frame 350` ve `Frame 351` neden farklı? Kırmızı `[TCP Retransmission]` ne?**
+    Aynı `message_id` olsa da `Frame 350` (`A → Sunucu`) **`K_A`** ile, `Frame 351` (`Sunucu → B`) **`K_B`** ve yeni nonce ile şifrelidir; hex'ler tamamen farklıdır. Kırmızı yazı ise Wi-Fi gecikmesi yüzünden TCP'nin normal yeniden gönderimidir (hata/saldırı değildir).
+12. **`ClientCore`, `RelayServer` ve Electron'un görevi ne? Anahtar nerede?**
+    `Electron` sadece arayüzdür, **anahtar almaz**. `ClientCore` istemci Python RAM'inde, `RelayServer` sunucu Python RAM'inde anahtarları tutar ve haberleşmeyi yürütür.
+
+### E. Protokol, Güvenlik & Tuzak Sorular
+13. **TCP çerçeveleme (`framing.py`) neden lazım? `_receive_exactly()` ne yapar?**
+    TCP'de paket sınırları karışır; bu yüzden her paket **`[4 B uzunluk] + [JSON başlık] + [yük]`** diye yollanır. `_receive_exactly()`, tam istenen byte sayısı gelene kadar `recv()` döngüsüyle bekleyip birleştirir.
+14. **Replay ve reflection saldırısını nasıl önlüyoruz?**
+    Artan **`seq`** sayacı + **`1 B` yön baytı** (`0x01` C→S, `0x02` S→C) ile. Eski veya geri yansıtılan paket reddedilir.
+15. **Downgrade saldırısı nedir? Uyumsuz modda bağlanılır mı?**
+    İstemci/saldırganın güvenliği gizlice düşürmeye çalışmasıdır. Sunucu `/secure ml-kem-768` modundaysa güvensiz gelen istemciyi **reddeder**.
+16. **Forward Secrecy (`PFS`) nedir?**
+    Her oturumda **geçici anahtar** üretmektir. Yarın sunucunun kimlik anahtarı çalınsa bile geçmişte kaydedilen trafik çözülemez (`DH`, `ECDH`, `ML-KEM` bunu sağlar).
+17. **ML-KEM `implicit rejection` nedir?**
+    Kapsül bozulursa `decapsulate()` **hata fırlatmaz**, rastgele farklı bir sır üretir. Biz bunu sondaki **`HMAC key_confirm`** kontrolüyle yakalayıp bağlantıyı keseriz.
+18. **`server_received` ile `receiver_delivered` farkı ne?**
+    İlki *"sunucu aldı"*, ikincisi *"B'nin uygulaması aldı (`delivery_ack`)"* demektir. **Okundu bilgisi değildir.**
+
+### F. Manuel AES, IPC & Canlı Akış
+19. **AES'in 4 adımı ve `GF(2^8)` nedir?**
+    `SubBytes`: S-box değişimi (karmaşıklık) · `ShiftRows`: satır kaydırma (yayılım) · `MixColumns`: sütun karıştırma (`GF(2^8)` çarpımı, yayılım) · `AddRoundKey`: tur anahtarıyla XOR. `GF(2^8)` taşma olmadan byte içinde kalmayı sağlar. *(Not: `KeyExpansion`'da 4'ün katlarında `RotWord → SubWord → Rcon XOR` uygulanır.)*
+20. **Manuel AES neden ağdaki `AES-GCM` ile aynı hex değil?**
+    (1) Mod farklı (`ECB`/`CBC` vs `GCM`). (2) `CBC`'de `PKCS#7` padding var, `GCM`'de yok. (3) `GCM`'de `12 B` nonce + `16 B` tag eklenir.
+21. **`CBC` + `PKCS#7` ile tam `16 B` veri kaç byte çıkar?**
+    **`32 B`.** Belirsizlik olmasın diye tam blok olsa bile sona fazladan `16 B` dolgu bloğu eklenir.
+22. **Electron ↔ Python IPC formatı nedir? `shell: false` ve `sanitizeEventPayload()` ne işe yarar?**
+    `stdin`/`stdout` üzerinden satır bazlı **JSON**. `shell: false` komut enjeksiyonunu önler; `sanitizeEventPayload()` arayüze gizli alan/anahtar sızmasını filtreler.
+23. **Sunucu terminal komutları neler, mod değişince ne olur?**
+    `/insecure` (açık mod), `/secure <alg>` (güvenli mod), `/status` (mod/algoritma ve `64` karakter parmak izi), `/mitm-demo` (çevrimdışı kimlik doğrulama testi). Mod değişince **eski bağlantılar kapanır**, istemciler yeni ayarlarla tekrar bağlanır.
+24. **Canlı sunumda Wireshark filtreleri nelerdir?**
+    - **PC 1 = Sadece Sunucu, PC 2 = A + B:** PC 1 Wi-Fi arayüzünde **`tcp.port == 5050`** (`A→S` ve `S→B` alt alta). Sadece metin: `tcp.port == 5050 && frame contains "message_type" && frame contains "text"`. Sadece sunucudan çıkan: `tcp.srcport == 5050`. PC 2'de iki Wireshark penceresinde istemci portlarıyla ayır (`tcp.port == <PORT_A>` / `tcp.port == <PORT_B>`).
+    - **PC 1 = Sunucu + A, PC 2 = B:** PC 1'de `Client A` için **`NPF_Loopback`** (`tcp.port == 5050`), `Sunucu ↔ B` için **Wi-Fi** (`tcp.port == 5050 && ip.addr == <ARKADAS_PC_IP>`).

@@ -193,7 +193,7 @@ Bu çalışmada hibrit kriptografinin hem kuramsal hem de ağ mühendisliği boy
 |---|---|
 | **Yusuf Tan DURMUŞ (`445841`)** | Kütüphanesiz AES-128 (`yusuf_aes.py`, matematiksel analiz), `RSA-2048 OAEP` modülü ve TCP el sıkışma entegrasyonu, `perf_counter_ns` `4×10` benchmark altyapısı ve `results/` ölçümleri, güvenlik negatif testleri (`tests/security/`), Electron Telegram arayüzü ve `shell: false` canlı Python IPC köprüsü, uzak sunucu doğrulama araçları ve teknik rapor. |
 | **Mehmet Eren BAYRAKTAR (`458364`)** | TCP uzunluk-ön-ekli çerçeveleme (`framing.py`) ve `RelayServer` çekirdeği, `AES-128-GCM` yön kapsamlı güvenli kanal ve çift ACK protokolü, `Ed25519` sunucu kimlik doğrulaması ve çevrimdışı `/mitm-demo`, `DH-2048`, `ECDH P-256` ve `ML-KEM-768` sağlayıcıları, ayrıştırılmış `ClientCore` & `JsonLinesIpcBridge` (`ipc_bridge.py`), canlı sunucu mod geçişi ve `mehmet_aes.py` çoklu anahtar deneyleri. |
-| **Ömer Eren HALİLOĞLU (`445851`)** | Çoklu bilgisayar istemci testleri, paket yakalama ve doğrulama senaryoları, rapor inceleme ve sunum hazırlığı desteği. |
+| **Ömer Eren HALİLOĞLU (`445851`)** | ------ |
 
 **Gerçek GitHub Commit Özeti (`master` dalı, `d53585f` itibarıyla — toplam `98` commit: `88` normal + `10` birleştirme):**
 - `Tizhqy` (Mehmet Eren BAYRAKTAR): `59` toplam (`49` normal + `10` birleştirme)
